@@ -1,17 +1,38 @@
 # Statistical Arbitrage Engine
 
-S&P 500 pairs trading system built in Python. Event-driven backtester with quarterly re-screening, walk-forward validated out-of-sample performance.
+S&P 500 pairs trading system built in Python. Event-driven backtester with quarterly re-screening and nested walk-forward out-of-sample validation (which currently shows no edge, see Results).
 
 ---
 
 ## Results
 
-> **The previously published figures (mean OOS Sharpe 1.499, 4/4 profitable folds, 43 trades) were not out-of-sample.**
-> The old walk-forward sized positions and gated pairs using statistics from the *test-window* trades, the
-> entry/exit/stop thresholds were picked by grid search on the same test folds, the pair blacklist was written
-> with hindsight, and the hedge leg was sized as a share ratio instead of a dollar ratio. All four are fixed
-> (see *Walk-Forward Validation* below). Honest numbers from `python walk_forward.py` will replace this note
-> once the re-run is complete.
+**Honest out-of-sample walk-forward (nested tuning, no look-ahead), run 2026-11-30 on Yahoo Finance daily prices 2018-01-01 to 2025-01-01:**
+
+| Fold | Test year | Thresholds (entry / exit / stop z) | Pairs | Trades | Return | Sharpe | Max DD |
+|------|-----------|------------------------------------|-------|--------|--------|--------|--------|
+| 1 | 2020 | 2.4 / 0.7 / 3.2 | 17 | 11 | +2.51% | 0.48 | -5.43% |
+| 2 | 2021 | 2.0 / 0.0 / 2.8 | 34 | 65 | +3.03% | 0.40 | -8.60% |
+| 3 | 2022 | 2.0 / 0.0 / 3.2 | 49 | 41 | -2.36% | -0.34 | -9.91% |
+| 4 | 2023 | 2.4 / 0.3 / 3.2 | 23 | 14 | -6.52% | -1.54 | -8.03% |
+
+| Aggregate | Value |
+|-----------|-------|
+| Profitable folds | 2 of 4 |
+| Mean / median fold Sharpe | -0.25 / 0.03 |
+| Stitched OOS Sharpe (2020–2023) | -0.15 |
+| Stitched OOS total return | -3.6% |
+| Stitched OOS max drawdown | -15.1% |
+| OOS trades | 131 |
+
+**Verdict: no demonstrated edge.** The strategy made a little money in 2020–2021 and lost it in 2022–2023; over four out-of-sample years it is slightly negative.
+Costs modelled are 5 bp slippage and zero commission (`config.py`), with no borrow cost for shorts, so these numbers are if anything optimistic.
+The universe is also a hand-picked list of today's S&P 500 names, which adds some survivorship bias in the strategy's favour.
+
+The previously published figures (mean OOS Sharpe 1.499, 4/4 profitable folds, 43 trades) were **not** out-of-sample:
+the old walk-forward sized positions and gated pairs using statistics from the *test-window* trades, the entry/exit/stop
+thresholds were picked by grid search on the same test folds, the pair blacklist was written with hindsight, and the
+hedge leg was sized as a share ratio instead of a dollar ratio. All four are fixed (see *Walk-Forward Validation* below).
+Reproduce with `python walk_forward.py`; per-fold output is written to `results/wf_fold_summary.csv`.
 
 ---
 
