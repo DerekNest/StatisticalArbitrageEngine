@@ -63,10 +63,23 @@ class Position(Enum):
 # Signal generation
 # ---------------------------------------------------------------------------
 
+def estimate_min_hold(zscore: pd.Series) -> int:
+    """
+    Minimum holding period in bars, from the average 60-bar volatility of the
+    z-score. Returns 3 when there is not enough history for the estimate.
+    Call it on TRAINING data only when the result feeds an OOS test.
+    """
+    raw = zscore.rolling(60).std().mean()
+    if pd.isna(raw) or raw == 0:
+        return 3
+    return max(3, int(raw * 2))
+
+
 def generate_signals(
     spread_df: pd.DataFrame,
     cfg: SignalConfig | None = None,
     regime_series: pd.Series | None = None,
+    min_hold: int | None = None,
 ) -> pd.DataFrame:
     """
     Generate entry/exit signals from the z-score series.
@@ -103,9 +116,13 @@ def generate_signals(
     # Guard: rolling(60).std().mean() returns NaN when fewer than 60 valid
     # zscore bars exist (e.g. short forward windows after a rescreen).
     # Fall back to 3 bars in that case.
-    _raw_min_hold = spread_df["zscore"].rolling(60).std().mean()
-    min_hold = 3 if (pd.isna(_raw_min_hold) or _raw_min_hold == 0) \
-               else max(3, int(_raw_min_hold * 2))
+    #
+    # LOOK-AHEAD GUARD: the default estimate averages the z-score volatility
+    # over the WHOLE frame it is given. On a test window that uses future
+    # bars, so out-of-sample callers must pass `min_hold` estimated on the
+    # training window (see estimate_min_hold).
+    if min_hold is None:
+        min_hold = estimate_min_hold(spread_df["zscore"])
 
     current_pos = 0
     hold_count  = 0

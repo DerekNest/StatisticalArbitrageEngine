@@ -274,17 +274,24 @@ def size_pair_legs(
     """
     Unsigned share quantities (shares_y, shares_x) for a pair trade.
 
-    NOTE: this reproduces the engine's historical rule shares_x = β · shares_y.
-    β is estimated on LOG prices, so it is a ratio of percentage moves, which
-    makes β the ratio of DOLLAR exposures (notional_x = β · notional_y), not of
-    share counts. The backtest-correctness work fixes this here; because every
-    caller goes through this function, the fix applies everywhere at once.
+    The hedge ratio is fitted on LOG prices:  log Y = a + β · log X.
+    Differentiating, dY/Y = β · dX/X, so β relates RETURNS, not share
+    counts: hedging $N of Y needs $(β · N) of X. In shares that is
+
+        shares_x = β · notional_y / price_x
+
+    (The engine previously used shares_x = β · shares_y, which is only right
+    when price_x == price_y and otherwise leaves a net directional exposure.)
     """
     if notional_y <= 0 or price_y <= 0 or price_x <= 0:
         return 0.0, 0.0
     shares_y = notional_y / price_y
-    shares_x = (shares_y * hedge_ratio * price_x) / price_x
+    shares_x = hedge_ratio * notional_y / price_x
     return shares_y, shares_x
+
+
+# Name used by the look-ahead fix; kept as an alias.
+hedge_leg_shares = size_pair_legs
 
 
 def pair_loss_breached(

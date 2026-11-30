@@ -4,11 +4,11 @@ import pytest
 
 from statarb.spread import (
     SPREAD_COLUMNS,
-    build_forward_spread,
     compute_spread,
     detect_regime,
     fit_ou_process,
-    last_hedge_ratio,
+    fixed_hedge_spread,
+    seeded_forward_spread,
 )
 
 from .conftest import make_cointegrated_pair
@@ -17,7 +17,7 @@ from .conftest import make_cointegrated_pair
 def test_rolling_ols_recovers_hedge_ratio():
     y, x = make_cointegrated_pair(n_bars=800, beta=1.3)
     df = compute_spread(y, x, window=250)
-    assert last_hedge_ratio(df) == pytest.approx(1.3, abs=0.15)
+    assert float(df["hedge_ratio"].dropna().iloc[-1]) == pytest.approx(1.3, abs=0.15)
 
 
 def test_compute_spread_definition():
@@ -39,14 +39,22 @@ def test_compute_spread_is_causal():
     pd.testing.assert_frame_equal(base.iloc[:300], bumped.iloc[:300])
 
 
-def test_last_hedge_ratio_none_when_missing():
-    assert last_hedge_ratio(pd.DataFrame(columns=SPREAD_COLUMNS)) is None
-    df = pd.DataFrame({"hedge_ratio": [np.nan, np.nan]})
-    assert last_hedge_ratio(df) is None
-
-
 def _split(y, x, cut):
     return y.iloc[:cut], x.iloc[:cut], y.iloc[cut:], x.iloc[cut:]
+
+
+def build_forward_spread(ly, lx, fy, fx, hedge_ratio, window, seed_bars=0):
+    df, _ = seeded_forward_spread(ly, lx, fy, fx, hedge_ratio, window, seed_bars=seed_bars)
+    return df
+
+
+def test_fixed_hedge_spread_definition():
+    y, x = make_cointegrated_pair()
+    ly, lx = np.log(y), np.log(x)
+    df = fixed_hedge_spread(ly, lx, 1.3, 40)
+    assert list(df.columns) == SPREAD_COLUMNS
+    pd.testing.assert_series_equal(df["spread"], ly - 1.3 * lx, check_names=False)
+    assert (df["hedge_ratio"] == 1.3).all()
 
 
 def test_forward_spread_uses_fixed_hedge_and_forward_index():
@@ -91,6 +99,14 @@ def test_forward_spread_is_causal():
     fy2.iloc[100:] *= 0.7
     bumped = build_forward_spread(ly, lx, fy2, fx, 1.3, 20, seed_bars=20)
     pd.testing.assert_frame_equal(base.iloc[:100], bumped.iloc[:100])
+
+
+def test_seeded_regimes_align_with_forward_rows():
+    y, x = make_cointegrated_pair(n_bars=500)
+    ly, lx, fy, fx = _split(y, x, 300)
+    df, regimes = seeded_forward_spread(ly, lx, fy, fx, 1.3, 20, seed_bars=126)
+    assert regimes.index.equals(df.index)
+    assert regimes.notna().all()
 
 
 def test_forward_spread_empty_forward():

@@ -124,86 +124,78 @@ def compute_spread(
     return df
 
 
-def last_hedge_ratio(spread_df: pd.DataFrame) -> float | None:
-    """Final non-NaN hedge ratio of a spread frame, or None if there is none."""
-    if spread_df.empty:
-        return None
-    hedges = spread_df["hedge_ratio"].dropna()
-    if hedges.empty:
-        return None
-    return float(hedges.iloc[-1])
-
-
-def build_forward_spread(
-    lookback_y: pd.Series,
-    lookback_x: pd.Series,
-    forward_y: pd.Series,
-    forward_x: pd.Series,
+def fixed_hedge_spread(
+    log_y: pd.Series,
+    log_x: pd.Series,
     hedge_ratio: float,
     window: int,
-    seed_bars: int = 0,
     ema_span: int = 3,
 ) -> pd.DataFrame:
     """
-    Spread and z-score over a forward (trading) window with a FIXED hedge ratio.
+    Spread and rolling z-score for a FIXED hedge ratio.
 
-    This is the one place the engine turns "β estimated in the past" into
-    tradeable z-scores. The backtester, walk-forward and live trader all
-    call it, so they cannot drift apart.
-
-    Parameters
-    ----------
-    lookback_y, lookback_x : prices strictly available before the forward window
-                             (only used for seeding; may overlap the first
-                             forward bar, which is ignored)
-    forward_y, forward_x   : prices of the window being traded
-    hedge_ratio            : β fixed at the end of the lookback window
-    window                 : rolling window for the spread mean / std
-    seed_bars              : number of lookback bars prepended so the rolling
-                             statistics are already calibrated on forward day 1.
-                             0 = no seeding (warm-up happens inside the window).
-    ema_span               : span of the EMA applied to the z-score
-
-    Returns
-    -------
-    DataFrame indexed like the forward window (rows whose smoothed z-score is
-    still NaN are dropped) with columns ``SPREAD_COLUMNS``.
-
-    No look-ahead: every statistic at bar t uses bars ≤ t, and the seed bars
-    are all dated before the first forward bar.
+    Every rolling statistic only looks backwards, so row t depends only on
+    bars <= t. Used for both the lookback (training) window and the forward
+    (trading) window, so the statistics we size on are computed exactly like
+    the signals we trade.
     """
-    if forward_y.empty:
-        return pd.DataFrame(columns=SPREAD_COLUMNS)
-
-    log_y = np.log(forward_y)
-    log_x = np.log(forward_x)
-
-    if seed_bars > 0:
-        first = forward_y.index[0]
-        seed_y = lookback_y[lookback_y.index < first].iloc[-seed_bars:]
-        seed_x = lookback_x[lookback_x.index < first].iloc[-seed_bars:]
-        log_y = pd.concat([np.log(seed_y), log_y])
-        log_x = pd.concat([np.log(seed_x), log_x])
-
     spread = log_y - hedge_ratio * log_x
-    spread_mean = spread.rolling(window, min_periods=window // 2).mean()
-    spread_std = spread.rolling(window, min_periods=window // 2).std().replace(0, np.nan)
-    zscore = (spread - spread_mean) / spread_std
-    zscore_sm = zscore.ewm(span=ema_span, adjust=False).mean()
-
-    df = pd.DataFrame({
+    mean = spread.rolling(window, min_periods=window // 2).mean()
+    std = spread.rolling(window, min_periods=window // 2).std().replace(0, np.nan)
+    zscore = (spread - mean) / std
+    return pd.DataFrame({
         "log_y":           log_y,
         "log_x":           log_x,
         "hedge_ratio":     hedge_ratio,
         "spread":          spread,
-        "spread_mean":     spread_mean,
-        "spread_std":      spread_std,
+        "spread_mean":     mean,
+        "spread_std":      std,
         "zscore":          zscore,
-        "zscore_smoothed": zscore_sm,
+        "zscore_smoothed": zscore.ewm(span=ema_span, adjust=False).mean(),
     })
-    if seed_bars > 0:
-        df = df[df.index.isin(forward_y.index)]
-    return df.dropna(subset=["zscore_smoothed"])
+
+
+def seeded_forward_spread(
+    history_y: pd.Series,
+    history_x: pd.Series,
+    forward_y: pd.Series,
+    forward_x: pd.Series,
+    hedge_ratio: float,
+    window: int,
+    seed_bars: int,
+    ema_span: int = 3,
+) -> tuple[pd.DataFrame, pd.Series]:
+    """
+    Forward-window spread with a fixed hedge ratio, warming the rolling
+    z-score AND the regime detector up on the last ``seed_bars`` of history
+    so day 1 of the forward window already has calibrated statistics.
+
+    This is the one place the engine turns "β estimated in the past" into
+    tradeable z-scores; the backtester, walk-forward and live trader all
+    reach it through strategy.forward_signals.
+
+    Returns (forward_spread_df, forward_regimes), both restricted to the
+    forward index (rows with no smoothed z-score yet are dropped). Only past
+    prices are used for the seed and every rolling window is causal, so
+    there is no look-ahead.
+    """
+    if forward_y.empty:
+        empty = pd.DataFrame(columns=SPREAD_COLUMNS)
+        return empty, pd.Series(dtype=object)
+
+    # History may overlap the forward window by a bar (e.g. loc[:date] and
+    # loc[date:] both include `date`); keep only strictly earlier bars.
+    history_y = history_y[history_y.index < forward_y.index[0]]
+    history_x = history_x[history_x.index < forward_x.index[0]]
+    seed_y = history_y.iloc[-seed_bars:] if seed_bars > 0 else history_y.iloc[:0]
+    seed_x = history_x.iloc[-seed_bars:] if seed_bars > 0 else history_x.iloc[:0]
+    log_y = np.log(pd.concat([seed_y, forward_y]))
+    log_x = np.log(pd.concat([seed_x, forward_x]))
+    combined = fixed_hedge_spread(log_y, log_x, hedge_ratio, window, ema_span)
+    regimes = detect_regime(combined)
+    mask = combined.index.isin(forward_y.index)
+    fwd = combined[mask].dropna(subset=["zscore_smoothed"])
+    return fwd, regimes[mask].reindex(fwd.index)
 
 
 def _rolling_ols_hedge(

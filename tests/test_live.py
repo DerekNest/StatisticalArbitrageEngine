@@ -8,7 +8,8 @@ import pandas as pd
 import pytest
 
 from statarb.live import trader
-from statarb.strategy import build_pair_model
+from statarb.strategy import fit_pair_model, forward_signals, lookback_signal_stats
+from statarb.walk_forward import PRIOR_THRESHOLDS, threshold_grid
 
 
 class FakeClient:
@@ -46,10 +47,39 @@ def test_live_model_matches_shared_pair_model(live_setup):
     assert models
     pair = next(iter(models))
     ty, tx = pair.split("/")
-    ref = build_pair_model(ty, tx, prices.loc[:rs_date].iloc[-504:], prices.loc[rs_date:], cfg,
-                           seed_bars=cfg.signal.zscore_window, stats_source="lookback")
-    pd.testing.assert_frame_equal(models[pair].signals, ref.signals)
-    assert models[pair].hedge_ratio == ref.hedge_ratio
+    row = ranked.set_index("pair").loc[pair]
+    lookback = prices.loc[:rs_date].iloc[-504:]
+    ref = fit_pair_model(ty, tx, float(row["hedge_ratio"]), lookback, cfg)
+    assert ref is not None
+    seed = min(len(lookback), cfg.signal.zscore_seed_bars)
+    ref_sig = forward_signals(ref, lookback, prices.loc[rs_date:], cfg.signal, seed, min_forward_bars=1)
+    assert ref_sig is not None
+    pd.testing.assert_frame_equal(models[pair].signals, ref_sig)
+    assert models[pair].hedge_ratio == float(row["hedge_ratio"])      # screener β, held fixed
+    pd.testing.assert_series_equal(pd.Series(models[pair].stats),
+                                   pd.Series(lookback_signal_stats(ref, lookback, cfg.signal)))
+
+
+def test_stored_thresholds_drive_live_signals(live_setup):
+    prices, ranked, rs_date, state, cfg = live_setup
+    state["thresholds"] = [2.6, 0.7, 4.0]
+    models = trader.build_live_models(prices, ranked, state, cfg)
+    m = next(iter(models.values()))
+    assert (m.signal_cfg.entry_z, m.signal_cfg.exit_z, m.signal_cfg.stop_z) == (2.6, 0.7, 4.0)
+
+
+def test_rescreen_thresholds_tuned_on_lookback_only(synthetic_prices, cfg):
+    prices = synthetic_prices.iloc[:620]
+    rs_date = prices.index[503]
+    tuned = trader.rescreen_thresholds(prices, rs_date, cfg)
+    assert tuple(tuned) in set(threshold_grid(cfg.tuning)) | {PRIOR_THRESHOLDS}
+    # bars after the rescreen date cannot change the choice
+    bumped = prices.copy()
+    bumped.iloc[504:] *= 1.5
+    assert trader.rescreen_thresholds(bumped, rs_date, cfg) == tuned
+    cfg.live.tune_thresholds = False
+    assert trader.rescreen_thresholds(prices, rs_date, cfg) == \
+        [cfg.signal.entry_z, cfg.signal.exit_z, cfg.signal.stop_z]
 
 
 def test_live_signals_match_backtest_signals_day_by_day(live_setup):
@@ -70,11 +100,15 @@ def test_open_position_keeps_its_rescreen_model(live_setup):
     prices, ranked, rs_date, state, cfg = live_setup
     pair = ranked.iloc[0]["pair"]
     state["positions"][pair] = {"pair": pair, "rescreen_date": state["last_rescreen"],
+                                "hedge_ratio": 1.1, "thresholds": [2.2, 0.3, 3.2],
                                 "shares_y": 1, "shares_x": -1,
                                 "entry_price_y": 1, "entry_price_x": 1}
     empty_ranking = ranked.iloc[0:0]
     models = trader.build_live_models(prices, empty_ranking, state, cfg)
     assert list(models) == [pair]     # still modelled so it can exit
+    m = models[pair]
+    assert m.hedge_ratio == 1.1      # with the β and thresholds it was entered under
+    assert (m.signal_cfg.entry_z, m.signal_cfg.exit_z, m.signal_cfg.stop_z) == (2.2, 0.3, 3.2)
 
 
 def test_today_actions(live_setup):
@@ -94,9 +128,10 @@ def test_today_actions(live_setup):
 def test_live_sizing_uses_shared_path_and_live_cap(cfg):
     stats = {"win_rate": 60.0, "avg_win": 0.002, "avg_loss": -0.001}
     sy, sx = trader.compute_position_size(100_000, 50.0, 100.0, 0.8, stats, 1.0, cfg)
-    # half-Kelly 0.2 → 15k target, capped at live 12% = 12k → 240 shares Y
+    # half-Kelly 0.2 → 15k target, capped at live 12% = 12k → 240 shares Y;
+    # β is a dollar ratio: 0.8 × 12k = 9.6k of X → 96 shares
     assert sy == pytest.approx(240.0)
-    assert sx == pytest.approx(192.0)
+    assert sx == pytest.approx(96.0)
 
 
 def test_entry_and_exit_round_trip(live_setup):
@@ -111,6 +146,9 @@ def test_entry_and_exit_round_trip(live_setup):
     pos = state["positions"][pair]
     assert pos["shares_y"] > 0 and pos["shares_x"] < 0
     assert pos["rescreen_date"] == state["last_rescreen"]
+    assert pos["hedge_ratio"] == model.hedge_ratio
+    assert pos["thresholds"] == [model.signal_cfg.entry_z, model.signal_cfg.exit_z,
+                                 model.signal_cfg.stop_z]
     assert [o["side"] for o in client.orders] == ["buy", "sell"]
 
     assert trader.execute_exit(client, pair, prices, state, forced=True)
@@ -190,6 +228,7 @@ def test_run_daily_end_to_end_with_fake_broker(tmp_path, monkeypatch, synthetic_
     state = trader.load_state(cfg.live.state_file)
     assert state["last_rescreen"] == str(synthetic_prices.index[599].date())
     assert state["peak_equity"] == 100_000
+    assert len(state["thresholds"]) == 3
     assert (tmp_path / cfg.live.ranked_pairs_file).exists()
     assert list((tmp_path / cfg.live.log_dir).glob("*.json"))
 

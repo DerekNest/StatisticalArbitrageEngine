@@ -32,9 +32,10 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("signals")
     sub.add_parser("backtest")
     wf = sub.add_parser("walk-forward")
-    wf.add_argument("--stats-source", choices=["forward", "lookback"], default="forward",
-                    help="window used for Kelly stats and pair quality "
-                         "(forward = test window, the historical behaviour)")
+    wf.add_argument("--no-tune", action="store_true",
+                    help="use the configured thresholds instead of nested tuning per fold")
+    wf.add_argument("--keep-blacklist", action="store_true",
+                    help="keep risk.pair_blacklist (chosen with hindsight, so not OOS)")
     opt = sub.add_parser("optimize")
     opt.add_argument("--resume", action="store_true")
     opt.add_argument("--workers", type=int, default=None)
@@ -71,7 +72,7 @@ def main(argv: list[str] | None = None) -> None:
         run()
     elif args.command == "walk-forward":
         from .walk_forward import main as run_wf
-        run_wf(stats_source=args.stats_source)
+        run_wf(tune=not args.no_tune, keep_blacklist=args.keep_blacklist)
     elif args.command == "optimize":
         from .optimizer import main as run_opt
         run_opt(resume=args.resume, n_workers=args.workers)

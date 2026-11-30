@@ -23,10 +23,25 @@ def test_stitch_chains_folds():
     assert out.tolist() == pytest.approx([1000.0, 1100.0, 1100.0, 990.0])
 
 
-@pytest.mark.parametrize("stats_source", ["forward", "lookback"])
-def test_walk_forward_runs(synthetic_prices, cfg, stats_source):
-    res = run_walk_forward(synthetic_prices, cfg, stats_source=stats_source)
+@pytest.mark.parametrize("tune", [False, True])
+def test_walk_forward_runs(synthetic_prices, cfg, tune):
+    res = run_walk_forward(synthetic_prices, cfg, tune=tune)
     summary = res["fold_summary"]
     assert len(summary) == 3
     assert (summary["n_pairs"] > 0).all()
     assert res["combined_equity"].index.is_monotonic_increasing
+    assert {"median_sharpe", "stitched_sharpe"} <= set(res["aggregate"])
+    if not tune:
+        assert (summary["entry_z"] == cfg.signal.entry_z).all()
+
+
+def test_hindsight_blacklist_ignored_unless_kept(synthetic_prices, cfg):
+    first = run_walk_forward(synthetic_prices, cfg, tune=False)["fold_trades"]
+    traded = {p for t in first if not t.empty for p in t["pair"]}
+    assert traded
+    cfg.risk.pair_blacklist = tuple(traded)
+    ignored = run_walk_forward(synthetic_prices, cfg, tune=False)["fold_trades"]
+    assert sum(len(t) for t in ignored) == sum(len(t) for t in first)
+    kept = run_walk_forward(synthetic_prices, cfg, tune=False, keep_blacklist=True)["fold_trades"]
+    # blacklisting frees slots for other pairs, but none of the listed ones trade
+    assert not {p for t in kept if not t.empty for p in t["pair"]} & traded

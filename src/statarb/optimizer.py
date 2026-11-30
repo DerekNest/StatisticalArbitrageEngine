@@ -1,11 +1,16 @@
 """
-Grid search over signal parameters, evaluated on OOS Sharpe.
+Exploratory grid search: threshold sensitivity across walk-forward folds.
 
-DESIGN PHILOSOPHY: No In-Sample Cheating
-  Every parameter combination is evaluated EXCLUSIVELY on the out-of-sample
-  test periods of the walk-forward folds. We never look at train-period
-  performance when selecting winners. This is what separates a publishable
-  result from curve-fitting.
+WARNING — NOT AN OUT-OF-SAMPLE RESULT
+  This script scores every combination on the walk-forward TEST folds and
+  then picks the best one. Choosing parameters by test-fold Sharpe makes
+  those folds part of the fitting, so the winner's Sharpe is IN-SAMPLE and
+  optimistic. Do not copy its winner into config.py and report the
+  walk-forward Sharpe as OOS.
+
+  Honest OOS numbers come from ``statarb walk-forward``, which tunes
+  thresholds inside each training window (nested walk-forward). Use this
+  tool only to see how sensitive results are to the thresholds.
 
 SEARCH SPACE:
   entry_z : [2.0, 2.2, 2.4, 2.6]       — how extreme must the dislocation be?
@@ -192,7 +197,8 @@ def _evaluate_combo(args: tuple[dict[str, float], str, dict[str, float]]) -> dic
 
         for i, (train_idx, test_idx) in enumerate(splits):
             try:
-                result = run_fold(i, prices, train_idx, test_idx, cfg)
+                # tune=False: evaluate exactly this combo (no nested tuning)
+                result = run_fold(i, prices, train_idx, test_idx, cfg, tune=False)
                 n = result.get("n_trades", 0)
                 if n == 0:
                     continue

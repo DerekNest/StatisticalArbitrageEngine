@@ -2,18 +2,20 @@
 End-of-day live execution via Alpaca Markets.
 
 The live trader runs the SAME pair model as the backtester and walk-forward
-(statarb.strategy.build_pair_model) and the SAME sizing and circuit-breaker
-functions (statarb.sizing). What it trades is therefore what was tested:
+(statarb.strategy) and the SAME sizing and circuit-breaker functions
+(statarb.sizing). What it trades is therefore what was tested:
 
-  - β is fixed at the last rescreen (rolling OLS on the screening lookback),
-    not re-estimated every day.
-  - The z-score over the trading window is seeded with lookback bars, the
-    same way walk-forward folds are seeded.
+  - β is the screener's cointegrating coefficient at the last rescreen,
+    held fixed until the next one; legs are dollar-hedged.
+  - The z-score and regimes over the trading window are seeded with the last
+    ``signal.zscore_seed_bars`` lookback bars, as in walk-forward folds.
+  - With ``live.tune_thresholds`` the entry/exit/stop thresholds are tuned
+    at each rescreen by the same nested procedure as a walk-forward fold.
   - Kelly sizing uses each pair's lookback signal statistics.
   - The drawdown monitor and the per-pair loss cap (realised + unrealised)
     match the backtester.
-  - Open positions keep the model from the rescreen they were entered under,
-    so a pair that drops out of the ranking still gets its exit signal.
+  - Open positions keep the model (β, thresholds) from the rescreen they
+    were entered under, so a pair that drops out of the ranking still gets its exit signal.
 
 SETUP (5 minutes):
   1. Sign up at alpaca.markets — free, no deposit needed for paper trading
@@ -34,10 +36,12 @@ PAPER vs LIVE:
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -45,7 +49,7 @@ from typing import Any
 import pandas as pd
 import requests
 
-from ..config import CFG, Config
+from ..config import CFG, Config, SignalConfig
 from ..sizing import (
     DrawdownMonitor,
     kelly_from_stats,
@@ -53,7 +57,14 @@ from ..sizing import (
     size_pair_legs,
     target_notional,
 )
-from ..strategy import PairModel, build_pair_model
+from ..strategy import (
+    PairModel,
+    fit_pair_model,
+    forward_signals,
+    lookback_signal_stats,
+    screen_lookback,
+)
+from ..walk_forward import tune_thresholds
 from .alpaca import LIVE_URL, PAPER_URL, AlpacaClient
 
 log = logging.getLogger(__name__)
@@ -118,41 +129,101 @@ def rescreen(prices: pd.DataFrame, cfg: Config) -> tuple[pd.DataFrame, pd.Timest
     Screen pairs on the trailing ``backtest.screen_lookback_bars`` bars.
 
     Returns (ranked_pairs, rescreen_date) where rescreen_date is the last
-    price bar used. Like the backtester, the trading window starts at that bar.
+    price bar used. Like the backtester, the trading window starts after it.
+    The ``hedge_ratio`` column is the cointegrating β each pair trades with.
     """
-    from ..data import build_sector_universe, validate_and_clean
-    from ..screening import screen_all_sectors
+    from ..data import validate_and_clean
 
     clean, _ = validate_and_clean(prices, cfg.data.min_history)
     lookback = clean.iloc[-cfg.backtest.screen_lookback_bars:]
-    universe = build_sector_universe(lookback, cfg.sectors)
-    ranked = screen_all_sectors(
-        universe, cfg.screen,
-        top_n_per_sector=cfg.backtest.top_n_per_sector, lookback_days=None,
-    )
-    if not ranked.empty:
-        ranked = ranked[ranked["coint_pvalue"] < cfg.screen.coint_pvalue_threshold]
-    return ranked.reset_index(drop=True), clean.index[-1]
+    return screen_lookback(lookback, cfg), clean.index[-1]
+
+
+def rescreen_thresholds(prices: pd.DataFrame, rescreen_date: pd.Timestamp,
+                        cfg: Config) -> list[float]:
+    """
+    (entry_z, exit_z, stop_z) for the trading window starting at ``rescreen_date``.
+
+    With ``live.tune_thresholds`` they are picked by the same nested tuning a
+    walk-forward fold uses, on the screening lookback only; otherwise they are
+    the configured thresholds.
+    """
+    if cfg.live.tune_thresholds:
+        lookback = _lookback_window(prices, rescreen_date, cfg)
+        sc, _ = tune_thresholds(lookback, cfg)
+    else:
+        sc = cfg.signal
+    return [sc.entry_z, sc.exit_z, sc.stop_z]
+
+
+def signal_config_for(thresholds: Sequence[float] | None, cfg: Config) -> SignalConfig:
+    """The configured SignalConfig with stored (entry, exit, stop) applied, if any."""
+    if not thresholds:
+        return cfg.signal
+    e, x, s = (float(v) for v in thresholds)
+    return dataclasses.replace(cfg.signal, entry_z=e, exit_z=x, stop_z=s)
+
+
+@dataclass
+class LivePair:
+    """A pair model plus its signals on the live trading window and its Kelly stats."""
+    model:      PairModel
+    signal_cfg: SignalConfig
+    signals:    pd.DataFrame = field(repr=False)
+    stats:      dict[str, Any]
+
+    @property
+    def pair(self) -> str:
+        return self.model.pair
+
+    @property
+    def ticker_y(self) -> str:
+        return self.model.ticker_y
+
+    @property
+    def ticker_x(self) -> str:
+        return self.model.ticker_x
+
+    @property
+    def hedge_ratio(self) -> float:
+        return self.model.hedge_ratio
+
+
+def _lookback_window(prices: pd.DataFrame, rescreen_date: pd.Timestamp,
+                     cfg: Config) -> pd.DataFrame:
+    return prices.loc[:rescreen_date].iloc[-cfg.backtest.screen_lookback_bars:]
 
 
 def build_live_model(
     prices: pd.DataFrame,
     ticker_y: str,
     ticker_x: str,
+    hedge_ratio: float,
     rescreen_date: pd.Timestamp,
     cfg: Config,
-) -> PairModel | None:
-    """Pair model for the trading window that began at ``rescreen_date``."""
-    lookback = prices.loc[:rescreen_date].iloc[-cfg.backtest.screen_lookback_bars:]
+    signal_cfg: SignalConfig | None = None,
+) -> LivePair | None:
+    """
+    Pair model fitted on the lookback ending at ``rescreen_date`` and applied
+    to every bar after it, through the shared strategy functions.
+    """
+    signal_cfg = signal_cfg or cfg.signal
+    lookback = _lookback_window(prices, rescreen_date, cfg)
+    # The trading window starts AT the rescreen bar so the rescreen day can
+    # trade (that bar is today's near-close quote); seeded_forward_spread
+    # drops it from the seed, so it is never both seed and signal.
     forward  = prices.loc[rescreen_date:]
     if lookback.empty or forward.empty:
         return None
-    return build_pair_model(
-        ticker_y, ticker_x, lookback, forward, cfg,
-        seed_bars=cfg.signal.zscore_window,
-        min_forward_bars=1,
-        stats_source="lookback",
-    )
+    model = fit_pair_model(ticker_y, ticker_x, hedge_ratio, lookback, cfg)
+    if model is None:
+        return None
+    seed = min(len(lookback), cfg.signal.zscore_seed_bars)
+    sig = forward_signals(model, lookback, forward, signal_cfg, seed, min_forward_bars=1)
+    if sig is None:
+        return None
+    stats = lookback_signal_stats(model, lookback, signal_cfg)
+    return LivePair(model=model, signal_cfg=signal_cfg, signals=sig, stats=stats)
 
 
 def build_live_models(
@@ -160,17 +231,18 @@ def build_live_models(
     ranked_pairs: pd.DataFrame,
     state: State,
     cfg: Config,
-) -> dict[str, PairModel]:
+) -> dict[str, LivePair]:
     """
     One model per tradeable pair, plus one per open position.
 
     Open positions are modelled from the rescreen they were entered under
-    (stored on the position), exactly like the backtester keeps an open
-    trade's original signal frame across rescreens.
+    (its date, β and thresholds are stored on the position), exactly like the
+    backtester keeps an open trade's original signal frame across rescreens.
     """
-    models: dict[str, PairModel] = {}
+    models: dict[str, LivePair] = {}
     blacklisted = set(state.get("blacklisted", [])) | set(cfg.risk.pair_blacklist)
     last_rs = state.get("last_rescreen")
+    current_sc = signal_config_for(state.get("thresholds"), cfg)
 
     if last_rs:
         rs_date = pd.Timestamp(last_rs)
@@ -181,9 +253,9 @@ def build_live_models(
                 continue
             if ty not in prices.columns or tx not in prices.columns:
                 continue
-            model = build_live_model(prices, ty, tx, rs_date, cfg)
-            if model is not None:
-                models[pair_name] = model
+            m = build_live_model(prices, ty, tx, float(row["hedge_ratio"]), rs_date, cfg, current_sc)
+            if m is not None:
+                models[pair_name] = m
 
     for pair_name, pos in state.get("positions", {}).items():
         pos_rs = pos.get("rescreen_date") or last_rs
@@ -194,9 +266,11 @@ def build_live_models(
         ty, tx = pair_name.split("/")
         if ty not in prices.columns or tx not in prices.columns:
             continue
-        model = build_live_model(prices, ty, tx, pd.Timestamp(pos_rs), cfg)
-        if model is not None:
-            models[pair_name] = model
+        pos_sc = signal_config_for(pos.get("thresholds"), cfg)
+        m = build_live_model(prices, ty, tx, float(pos["hedge_ratio"]),
+                             pd.Timestamp(pos_rs), cfg, pos_sc)
+        if m is not None:
+            models[pair_name] = m
 
     return models
 
@@ -206,7 +280,7 @@ def build_live_models(
 # ---------------------------------------------------------------------------
 
 def today_actions(
-    models: dict[str, PairModel],
+    models: dict[str, LivePair],
     state: State,
     cfg: Config,
 ) -> dict[str, dict[str, Any]]:
@@ -227,7 +301,7 @@ def today_actions(
         if bool(today["trade_open"]) and not in_position and position != 0:
             action = "enter_long" if position > 0 else "enter_short"
         elif bool(today["trade_close"]) and in_position:
-            action = "stop" if abs(zscore) >= cfg.signal.stop_z else "exit"
+            action = "stop" if abs(zscore) >= model.signal_cfg.stop_z else "exit"
         elif in_position:
             action = "hold"
         else:
@@ -278,7 +352,7 @@ def execute_entry(
     client:    AlpacaClient,
     pair_name: str,
     signal:    dict[str, Any],
-    model:     PairModel,
+    model:     LivePair,
     prices:    pd.DataFrame,
     state:     State,
     equity:    float,
@@ -331,6 +405,8 @@ def execute_entry(
         "hedge_ratio":   hedge,
         "entry_zscore":  signal["zscore"],
         "rescreen_date": state.get("last_rescreen"),
+        "thresholds":    [model.signal_cfg.entry_z, model.signal_cfg.exit_z,
+                          model.signal_cfg.stop_z],
         "order_id_y":    oy.get("id"),
         "order_id_x":    ox.get("id"),
     }
@@ -530,6 +606,8 @@ def run_daily(cfg: Config | None = None) -> None:
         if not new_pairs.empty:
             new_pairs.to_csv(ranked_path, index=False)
             state["last_rescreen"] = rs_date.date().isoformat()
+            state["thresholds"] = rescreen_thresholds(prices, rs_date, cfg)
+            log.info(f"Thresholds (entry, exit, stop): {state['thresholds']}")
             log.info(f"Rescreen done: {len(new_pairs)} pairs (window starts {rs_date.date()})")
 
     if not ranked_path.exists():

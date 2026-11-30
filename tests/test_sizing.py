@@ -45,12 +45,11 @@ def test_target_notional_formula_cap_and_minimum():
     assert target_notional(100_000, 0.0, 1.0, cfg) == 0.0
 
 
-def test_size_pair_legs_current_rule():
-    # Documents the CURRENT rule (shares_x = β · shares_y). The backtest-correctness
-    # work changes this to a dollar ratio; update this test with that change.
+def test_size_pair_legs_dollar_rule():
+    # β is fitted on log prices, so it is a dollar ratio: $1 of Y ↔ $β of X.
     sy, sx = size_pair_legs(10_000, price_y=50.0, price_x=200.0, hedge_ratio=0.8)
     assert sy == pytest.approx(200.0)
-    assert sx == pytest.approx(160.0)
+    assert sx == pytest.approx(0.8 * 10_000 / 200.0)
     assert size_pair_legs(0, 50, 200, 0.8) == (0.0, 0.0)
 
 

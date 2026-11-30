@@ -2,19 +2,22 @@ import pandas as pd
 import pytest
 
 from statarb.backtest import PairsBacktester
-from statarb.strategy import build_pair_model
+from statarb.strategy import fit_pair_models, forward_signals, lookback_signal_stats
 
 
 def _single_window_backtester(prices, cfg, pairs=("AAA/BBB", "EEE/FFF")):
     lb, fw = prices.iloc[:504], prices.iloc[504:756]
+    ranked, models = fit_pair_models(lb, cfg)
     signal_data, stats, quality, rows = {}, [], [], []
     for p in pairs:
-        ty, tx = p.split("/")
-        m = build_pair_model(ty, tx, lb, fw, cfg, seed_bars=20, stats_source="lookback")
-        signal_data[p] = m.signals
-        stats.append(m.stats)
+        m = models[p]
+        sig = forward_signals(m, lb, fw, cfg.signal, seed_bars=20)
+        assert sig is not None
+        signal_data[p] = sig
+        stats.append(lookback_signal_stats(m, lb, cfg.signal))
         quality.append(m.quality)
-        rows.append({"pair": p, "ticker_y": ty, "ticker_x": tx, "hurst_exp": 0.2, "coint_pvalue": 0.01})
+        rows.append({"pair": p, "ticker_y": m.ticker_y, "ticker_x": m.ticker_x,
+                     "hurst_exp": 0.2, "coint_pvalue": 0.01})
     return PairsBacktester(fw, signal_data, pd.DataFrame(rows), pd.DataFrame(stats),
                            pd.DataFrame(quality), cfg.risk, engine_cfg=cfg)
 

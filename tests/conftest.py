@@ -70,3 +70,45 @@ def cfg() -> Config:
     c = make_config("1d")
     c.sectors = {k: list(v) for k, v in SYNTH_SECTORS.items()}
     return c
+
+
+# ---------------------------------------------------------------------------
+# Look-ahead regression universe (tests/test_no_lookahead.py)
+# ---------------------------------------------------------------------------
+
+LOOKAHEAD_SECTORS: dict[str, list[str]] = {
+    "alpha": ["AAA", "AAB", "AAC"],
+    "beta":  ["BBA", "BBB", "BBC"],
+}
+
+
+def make_lookahead_prices(n_bars: int = 820, seed: int = 7) -> pd.DataFrame:
+    """
+    Each sector shares one random-walk factor. Every ticker is
+    log P = a + b * factor + AR(1) noise, so every same-sector pair is
+    cointegrated with a mean-reverting spread (half-life ≈ 10 bars).
+    """
+    rng = np.random.default_rng(seed)
+    idx = pd.bdate_range("2015-01-01", periods=n_bars)
+    cols: dict[str, np.ndarray] = {}
+    for tickers in LOOKAHEAD_SECTORS.values():
+        factor = np.cumsum(rng.normal(0, 0.012, n_bars)) + np.log(50)
+        for k, t in enumerate(tickers):
+            ou = np.zeros(n_bars)
+            for i in range(1, n_bars):
+                ou[i] = 0.93 * ou[i - 1] + rng.normal(0, 0.006)
+            loadings = 0.8 + 0.2 * k
+            cols[t] = np.exp(0.3 * k + loadings * factor + ou)
+    return pd.DataFrame(cols, index=idx)
+
+
+@pytest.fixture(scope="session")
+def synth_prices() -> pd.DataFrame:
+    return make_lookahead_prices()
+
+
+@pytest.fixture
+def synth_cfg() -> Config:
+    c = make_config("1d")
+    c.sectors = {k: list(v) for k, v in LOOKAHEAD_SECTORS.items()}
+    return c

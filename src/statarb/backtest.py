@@ -20,18 +20,20 @@ CONCEPT: Dollar-neutral pairs book
 CONCEPT: Quarterly re-screening — the right pattern
   Each walk-forward fold does the following:
 
-    1. Screen pairs on TRAIN window  →  get hedge ratio β
-    2. Fix β at its final train value
-    3. Build spread + z-score on the entire TEST window using that fixed β
+    1. Screen pairs on TRAIN window  →  cointegrating hedge ratio β
+    2. Hold β fixed
+    3. Build spread + z-score on the TEST window using that fixed β, seeded
+       with the last train bars
     4. Generate signals over TEST window
     5. Run backtester on TEST window
 
   The _rescreen() method follows the same pattern through the shared
-  strategy.build_pair_model():
+  strategy functions (fit_pair_model, forward_signals):
 
-    1. Screen pairs on prices[:rescreen_date]  →  LOOKBACK_DAYS rolling window
-    2. Fix β = last value of rolling OLS hedge on that lookback window
-    3. Build spread + z-score on prices[rescreen_date:]  using fixed β
+    1. Screen pairs on prices[:rescreen_date]  →  screen_lookback_bars window
+    2. Fix β = the screener's cointegrating OLS coefficient on that window
+    3. Build spread + z-score on prices[rescreen_date:] using fixed β, seeded
+       with the last zscore_seed_bars lookback bars
     4. Generate signals over prices[rescreen_date:]
     5. Register those signals — the main loop can now trade them
 
@@ -60,6 +62,7 @@ from .metrics import portfolio_risk_report
 from .sizing import (
     DrawdownMonitor,
     compute_trade_cost,
+    hedge_leg_shares,  # noqa: F401  (re-exported for callers of the look-ahead fix)
     kelly_from_stats,
     pair_loss_breached,
     passes_quality_gate,
@@ -193,10 +196,12 @@ class PairsBacktester:
         Re-screen pairs and rebuild forward-looking signal data.
 
           Step 1  Screen pairs on prices[:rescreen_date] (lookback window)
-          Step 2  strategy.build_pair_model() for each surviving pair:
-                  β fixed on the lookback window, spread + signals on
-                  prices[rescreen_date:], sizing stats + quality from the
-                  lookback window (no look-ahead)
+          Step 2  strategy.fit_pair_model() for each surviving pair: β is the
+                  screener's cointegrating β; min-hold, quality and sizing
+                  stats come from the lookback window only
+          Step 3' strategy.forward_signals(): spread + signals on
+                  prices[rescreen_date:] with β fixed, seeded with lookback
+                  bars (all rolling statistics causal)
           Step 3  Register signals in self.signal_data — main loop can trade them
 
         Open positions are NOT disturbed. They keep their original signal_df
@@ -204,7 +209,7 @@ class PairsBacktester:
         """
         from .data import build_sector_universe
         from .screening import screen_all_sectors
-        from .strategy import build_pair_model
+        from .strategy import fit_pair_model, forward_signals, lookback_signal_stats
 
         ecfg = self.engine_cfg
         lookback_bars = self.bt_cfg.screen_lookback_bars
@@ -251,23 +256,22 @@ class PairsBacktester:
             if ty not in self.prices.columns or tx not in self.prices.columns:
                 continue
 
-            model = build_pair_model(
-                ty, tx, lookback_prices, forward_prices, ecfg,
-                seed_bars=0,
-                min_forward_bars=self.bt_cfg.rescreen_min_forward_bars,
-                stats_source="lookback",
-            )
+            model = fit_pair_model(ty, tx, float(row["hedge_ratio"]), lookback_prices, ecfg)
             if model is None:
                 continue
+            seed = min(len(lookback_prices), ecfg.signal.zscore_seed_bars)
+            sig_df = forward_signals(model, lookback_prices, forward_prices, ecfg.signal, seed)
+            if sig_df is None:
+                continue
 
-            new_stats.append(model.stats)
+            new_stats.append(lookback_signal_stats(model, lookback_prices, ecfg.signal))
             new_quality.append(model.quality)
 
             # ── Step 3: Register forward-looking signal_df ────────────────
             # Existing open trades keep their OLD signal_df until they close
             # naturally. Only pairs not currently open get overwritten.
             if pair_name not in self.open_trades:
-                self.signal_data[pair_name] = model.signals
+                self.signal_data[pair_name] = sig_df
 
         # Replace metadata tables
         if new_stats:

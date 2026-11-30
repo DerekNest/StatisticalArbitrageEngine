@@ -158,6 +158,7 @@ class SignalConfig:
     min_hold_bars:      int   = 1      # currently informational; see signals.generate_signals
 
     zscore_ema_span:    int   = 3      # EMA smoothing applied to the raw z-score
+    zscore_seed_bars:   int   = 126    # lookback bars used to warm up forward z-score + regimes
     max_hold_bars:      int   = 45     # time stop for "zombie" trades
 
 
@@ -212,9 +213,29 @@ class BacktestConfig:
     gate_max_hurst:       float = 0.45  # reject trending spreads at or above this
     max_pairs_per_ticker: int   = 2     # diversification: one ticker in at most N pairs
 
-    # Minimum forward bars needed to register a pair's signals
-    rescreen_min_forward_bars: int = 60
-    wf_min_forward_bars:       int = 20
+
+
+# ---------------------------------------------------------------------------
+# Nested threshold tuning (walk-forward and live rescreens)
+# ---------------------------------------------------------------------------
+@dataclass
+class TuningConfig:
+    """
+    Thresholds are chosen INSIDE a training window: pairs are fitted on the
+    first ``inner_train_fraction`` and every grid combination is scored on the
+    remainder. The test window is never consulted.
+    """
+    entry_grid:           tuple[float, ...] = (2.0, 2.2, 2.4, 2.6)
+    exit_grid:            tuple[float, ...] = (0.0, 0.3, 0.5, 0.7)
+    stop_grid:            tuple[float, ...] = (2.8, 3.2, 3.5, 4.0)
+    min_entry_stop_gap:   float = 0.5
+    # Fallback when no combination trades on inner-validation: the textbook
+    # 2σ / 0.5σ / 3.5σ rule, NOT SignalConfig's values (those came from a grid
+    # search on the test folds).
+    prior_thresholds:     tuple[float, float, float] = (2.0, 0.5, 3.5)
+    inner_train_fraction: float = 2 / 3
+    min_tune_trades:      int   = 3     # fewer inner-validation trades → penalised
+    sparse_penalty:       float = 0.20  # Sharpe units
 
 
 # ---------------------------------------------------------------------------
@@ -230,6 +251,9 @@ class LiveConfig:
     log_dir:                str   = "live_logs"
     # Live trades a smaller book than the backtest until it has a track record.
     max_pair_notional_frac: float = 0.12
+    # Re-tune entry/exit/stop at each rescreen on the screening window, the way
+    # walk-forward does per fold. False = trade SignalConfig's thresholds.
+    tune_thresholds:        bool  = True
 
 
 # ---------------------------------------------------------------------------
@@ -242,6 +266,7 @@ class Config:
     signal:   SignalConfig   = field(default_factory=SignalConfig)
     risk:     RiskConfig     = field(default_factory=RiskConfig)
     backtest: BacktestConfig = field(default_factory=BacktestConfig)
+    tuning:   TuningConfig   = field(default_factory=TuningConfig)
     live:     LiveConfig     = field(default_factory=LiveConfig)
     sectors:  dict[str, list[str]] = field(default_factory=lambda: {k: list(v) for k, v in SECTORS.items()})
 
