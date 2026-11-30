@@ -1,0 +1,95 @@
+"""Daily rebalancer for the 75% SPY + BTC/ETH trend sleeve on an Alpaca PAPER account.
+
+Rule (frozen, from research/holdout_crypto.py): SPY 75% of equity; BTC and ETH each 12.5% of equity
+when its daily close is above its 21-day simple moving average, else 0 (cash).
+The sleeve signal refreshes weekly (every 5 NYSE trading days), as in the backtest.
+
+Safety: refuses to run against anything but paper-api.alpaca.markets; default is --dry-run
+(prints target orders only). Pass --execute to place paper orders. Keys from ALPACA_API_KEY /
+ALPACA_API_SECRET env vars only. Appends one JSON line per run to paper_log.jsonl.
+Run once per trading day after 15:50 ET (e.g. cron) so SPY trades near the close.
+"""
+from __future__ import annotations
+import argparse, json, os, time, urllib.parse, urllib.request
+from datetime import datetime, timezone
+
+TRADE_API = "https://paper-api.alpaca.markets"
+DATA_API = "https://data.alpaca.markets"
+CORE, SLEEVE_EACH, SMA_N, REBAL_EVERY = 0.75, 0.125, 21, 5
+COINS = {"BTC": "BTC/USD", "ETH": "ETH/USD"}
+LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "paper_log.jsonl")
+
+
+def _req(method, url, body=None):
+    assert url.startswith((TRADE_API, DATA_API)), "paper/data endpoints only"
+    h = {"APCA-API-KEY-ID": os.environ["ALPACA_API_KEY"], "APCA-API-SECRET-KEY": os.environ["ALPACA_API_SECRET"],
+         "Content-Type": "application/json"}
+    data = json.dumps(body).encode() if body is not None else None
+    with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=h, method=method), timeout=30) as r:
+        return json.load(r)
+
+
+def crypto_daily_closes(symbol, days=60):
+    """Daily closes (UTC bars) on weekdays only."""
+    q = urllib.parse.urlencode({"symbols": symbol, "timeframe": "1Day", "limit": days,
+                                "start": datetime.fromtimestamp(time.time() - days * 86400 * 1.6, timezone.utc).isoformat()})
+    bars = _req("GET", f"{DATA_API}/v1beta3/crypto/us/bars?{q}")["bars"][symbol]
+    # the backtest sampled crypto on NYSE trading days, so the 21-bar SMA spans ~21 weekdays: match it
+    # (exchange holidays are ignored here, a small difference)
+    return [b["c"] for b in bars if datetime.fromisoformat(b["t"].replace("Z", "+00:00")).weekday() < 5]
+
+
+def trading_day_count():
+    """Number of NYSE trading days since a fixed anchor; used for the weekly refresh."""
+    cal = _req("GET", f"{TRADE_API}/v2/calendar?start=2024-01-02&end={datetime.now(timezone.utc).date()}")
+    return len(cal)
+
+
+def target_weights(state):
+    w = {"SPY": CORE}
+    n = trading_day_count()
+    refresh = state.get("last_refresh_n") is None or n - state["last_refresh_n"] >= REBAL_EVERY
+    for coin, sym in COINS.items():
+        if refresh:
+            c = crypto_daily_closes(sym)
+            in_trend = len(c) >= SMA_N and c[-1] > sum(c[-SMA_N:]) / SMA_N
+            state[coin] = SLEEVE_EACH if in_trend else 0.0
+        w[sym] = state.get(coin, 0.0)
+    if refresh:
+        state["last_refresh_n"] = n
+    return w, refresh
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--execute", action="store_true", help="place PAPER orders (default: dry run)")
+    a = ap.parse_args()
+    state_path = os.path.join(os.path.dirname(LOG), "paper_state.json")
+    state = json.load(open(state_path)) if os.path.exists(state_path) else {}
+    acct = _req("GET", f"{TRADE_API}/v2/account")
+    equity = float(acct["equity"])
+    pos = {p["symbol"]: float(p["market_value"]) for p in _req("GET", f"{TRADE_API}/v2/positions")}
+    w, refreshed = target_weights(state)
+    orders = []
+    for sym, wt in w.items():
+        key = sym.replace("/", "")
+        delta = wt * equity - pos.get(key, 0.0)
+        if abs(delta) < max(25.0, 0.005 * equity):  # skip tiny trades
+            continue
+        side = "buy" if delta > 0 else "sell"
+        o = {"symbol": sym, "notional": f"{abs(delta):.2f}", "side": side, "type": "market",
+             "time_in_force": "gtc" if "/" in sym else "day"}
+        orders.append(o)
+        if a.execute:
+            _req("POST", f"{TRADE_API}/v2/orders", o)
+    rec = {"ts": datetime.now(timezone.utc).isoformat(), "equity": equity, "targets": w, "positions": pos,
+           "orders": orders, "executed": a.execute, "sleeve_refreshed": refreshed}
+    with open(LOG, "a") as f:
+        f.write(json.dumps(rec) + "\n")
+    if a.execute:
+        json.dump(state, open(state_path, "w"))
+    print(json.dumps(rec, indent=1))
+
+
+if __name__ == "__main__":
+    main()
