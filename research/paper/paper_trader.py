@@ -36,7 +36,12 @@ def crypto_daily_closes(symbol, days=60):
     bars = _req("GET", f"{DATA_API}/v1beta3/crypto/us/bars?{q}")["bars"][symbol]
     # the backtest sampled crypto on NYSE trading days, so the 21-bar SMA spans ~21 weekdays: match it
     # (exchange holidays are ignored here, a small difference)
-    return [b["c"] for b in bars if datetime.fromisoformat(b["t"].replace("Z", "+00:00")).weekday() < 5]
+    # Use COMPLETED daily bars only: drop today's UTC bar, which is still forming. So at ~15:50 ET the
+    # newest bar used closed at 00:00 UTC today, i.e. the live sleeve lags the backtest by about one
+    # NYSE day. Holdout with that 1-day lag: 19.1% CAGR, Sharpe 0.90 (vs 20.7% / 0.98 with no lag).
+    today = datetime.now(timezone.utc).date()
+    done = [b for b in bars if datetime.fromisoformat(b["t"].replace("Z", "+00:00")).date() < today]
+    return [b["c"] for b in done if datetime.fromisoformat(b["t"].replace("Z", "+00:00")).weekday() < 5]
 
 
 def trading_day_count():
