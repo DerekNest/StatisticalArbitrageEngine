@@ -1,0 +1,75 @@
+{
+  "backtest": {
+    "final_equity": 100412.71,
+    "metrics": {
+      "ann_return_pct": 0.08,
+      "ann_vol_pct": 2.16,
+      "calmar_ratio": 0.02,
+      "max_drawdown_pct": -3.98,
+      "n_trading_days": 1299.0,
+      "sharpe_ratio": 0.037,
+      "sortino_ratio": 0.029,
+      "total_return_pct": 0.41,
+      "win_days_pct": 16.9
+    },
+    "n_rescreens": 18,
+    "n_trades": 55,
+    "sum_net_pnl": 412.68
+  },
+  "walk_forward": {
+    "final_equity": 103990.656243,
+    "folds": [
+      {
+        "ann_return_pct": 1.18,
+        "ann_vol_pct": 0.73,
+        "calmar": 3.01,
+        "fold": 1,
+        "max_dd_pct": -0.39,
+        "n_pairs": 9,
+        "n_trades": 3,
+        "sharpe": 1.626,
+        "sortino": 1.009,
+        "test_end": "2017-11-24",
+        "test_start": "2016-12-08",
+        "total_return_pct": 1.17,
+        "train_end": "2016-12-07",
+        "train_start": "2015-01-02",
+        "win_days_pct": 6.4
+      },
+      {
+        "ann_return_pct": 2.3,
+        "ann_vol_pct": 1.5,
+        "calmar": 2.966,
+        "fold": 2,
+        "max_dd_pct": -0.77,
+        "n_pairs": 9,
+        "n_trades": 10,
+        "sharpe": 1.533,
+        "sortino": 1.596,
+        "test_end": "2018-11-13",
+        "test_start": "2017-11-27",
+        "total_return_pct": 2.29,
+        "train_end": "2017-11-24",
+        "train_start": "2015-12-22",
+        "win_days_pct": 17.5
+      },
+      {
+        "ann_return_pct": 0.49,
+        "ann_vol_pct": 1.66,
+        "calmar": 0.459,
+        "fold": 3,
+        "max_dd_pct": -1.06,
+        "n_pairs": 6,
+        "n_trades": 7,
+        "sharpe": 0.293,
+        "sortino": 0.261,
+        "test_end": "2019-10-31",
+        "test_start": "2018-11-14",
+        "total_return_pct": 0.48,
+        "train_end": "2018-11-13",
+        "train_start": "2016-12-08",
+        "win_days_pct": 11.6
+      }
+    ]
+  }
+}
