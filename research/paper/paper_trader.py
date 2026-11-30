@@ -31,9 +31,13 @@ def _req(method, url, body=None):
 
 def crypto_daily_closes(symbol, days=60):
     """Daily closes (UTC bars) on weekdays only."""
-    q = urllib.parse.urlencode({"symbols": symbol, "timeframe": "1Day", "limit": days,
-                                "start": datetime.fromtimestamp(time.time() - days * 86400 * 1.6, timezone.utc).isoformat()})
+    # limit is well above the number of days requested: the API returns the OLDEST bars first, so a
+    # tight limit would silently drop the most recent days.
+    q = urllib.parse.urlencode({"symbols": symbol, "timeframe": "1Day", "limit": 10000,
+                                "start": datetime.fromtimestamp(time.time() - days * 86400, timezone.utc).isoformat()})
     bars = _req("GET", f"{DATA_API}/v1beta3/crypto/us/bars?{q}")["bars"][symbol]
+    assert not bars or datetime.fromisoformat(bars[-1]["t"].replace("Z", "+00:00")).timestamp() > time.time() - 3 * 86400, \
+        "stale crypto data"
     # the backtest sampled crypto on NYSE trading days, so the 21-bar SMA spans ~21 weekdays: match it
     # (exchange holidays are ignored here, a small difference)
     # Use COMPLETED daily bars only: drop today's UTC bar, which is still forming. So at ~15:50 ET the
@@ -50,18 +54,19 @@ def trading_day_count():
     return len(cal)
 
 
-def target_weights(state):
+def target_weights(pos, equity):
+    """Stateless: the sleeve refreshes on every 5th NYSE trading day (counted from 2024-01-02);
+    on other days current crypto holdings are kept as they are."""
     w = {"SPY": CORE}
     n = trading_day_count()
-    refresh = state.get("last_refresh_n") is None or n - state["last_refresh_n"] >= REBAL_EVERY
+    refresh = n % REBAL_EVERY == 0
     for coin, sym in COINS.items():
         if refresh:
             c = crypto_daily_closes(sym)
             in_trend = len(c) >= SMA_N and c[-1] > sum(c[-SMA_N:]) / SMA_N
-            state[coin] = SLEEVE_EACH if in_trend else 0.0
-        w[sym] = state.get(coin, 0.0)
-    if refresh:
-        state["last_refresh_n"] = n
+            w[sym] = SLEEVE_EACH if in_trend else 0.0
+        else:
+            w[sym] = pos.get(sym.replace("/", ""), 0.0) / equity  # hold: no trade
     return w, refresh
 
 
@@ -69,12 +74,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--execute", action="store_true", help="place PAPER orders (default: dry run)")
     a = ap.parse_args()
-    state_path = os.path.join(os.path.dirname(LOG), "paper_state.json")
-    state = json.load(open(state_path)) if os.path.exists(state_path) else {}
     acct = _req("GET", f"{TRADE_API}/v2/account")
     equity = float(acct["equity"])
     pos = {p["symbol"]: float(p["market_value"]) for p in _req("GET", f"{TRADE_API}/v2/positions")}
-    w, refreshed = target_weights(state)
+    w, refreshed = target_weights(pos, equity)
     orders = []
     for sym, wt in w.items():
         key = sym.replace("/", "")
@@ -91,8 +94,6 @@ def main():
            "orders": orders, "executed": a.execute, "sleeve_refreshed": refreshed}
     with open(LOG, "a") as f:
         f.write(json.dumps(rec) + "\n")
-    if a.execute:
-        json.dump(state, open(state_path, "w"))
     print(json.dumps(rec, indent=1))
 
 
