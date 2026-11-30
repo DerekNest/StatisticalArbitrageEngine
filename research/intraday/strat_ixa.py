@@ -88,6 +88,25 @@ def pairs(D, x: str = "QQQ", W: int = 12, entry: float = 2.0, exit_k: float = 0.
     return _pair_weights(pos, b, y, x, D.close.columns)
 
 
+def pairs_daily(D, x: str = "QQQ", t_entry: int = 48, thr: float = 2.0, W: int = 48, y: str = "SPY"):
+    """One decision per session: at bar t_entry, if the SPY-vs-x spread z-score (window W, causal)
+    is beyond thr, take the reverting side and hold to the close. At most one round trip a day."""
+    b = _causal_beta(D, y, x)
+    s = np.log(D.close[y]) - b * np.log(D.close[x])
+    c = s - s.groupby(D.date.values).transform("first")
+    m = c.rolling(W, min_periods=W).mean()
+    sd = c.rolling(W, min_periods=W).std()
+    z = (c - m) / sd.replace(0, np.nan)
+    bod = D.bar_of_day.values
+    sig_at = pd.Series(np.where(bod == t_entry, z.values, np.nan), index=D.close.index)
+    day = sig_at.groupby(D.date.values).first()           # one value per session, at t_entry
+    day_pos = np.where(day.abs() > thr, -np.sign(day), 0.0)
+    day_pos = pd.Series(day_pos, index=day.index)
+    pos = pd.Series(D.date.map(day_pos).fillna(0.0).values, index=D.close.index)
+    pos = pos.where((bod >= t_entry) & ~D.last_bar.values, 0.0)
+    return _pair_weights(pos, b, y, x, D.close.columns)
+
+
 SECTORS = ["XLF", "XLE", "XLK", "XLU"]
 
 
@@ -127,6 +146,12 @@ def run(name: str):
         return evaluate(sectors, grid, name="sector_resid_vs_spy", agent="ixa",
                         hypothesis="Sector ETF residuals vs SPY (XLF/XLE/XLK/XLU) revert intraday as sector-specific "
                                    "flow pressure that is absorbed by market makers and reverses.")
+    if name == "daily":
+        grid = [dict(x=x, t_entry=t, thr=h) for x in ["QQQ", "IWM"] for t in [24, 48] for h in [1.5, 2.5]]
+        return evaluate(pairs_daily, grid, name="pairs_daily_midday", agent="ixa",
+                        hypothesis="Spread deviation between SPY and QQQ/IWM at midday partially reverts into the close "
+                                   "because liquidity-driven dislocations are absorbed by the close auction; "
+                                   "one round trip a day keeps costs near 4 bp per traded day.")
     if name == "leadlag":
         grid = [dict(leader=l, sign=s, H=h) for l in ["QQQ", "TLT"] for s in [1, -1] for h in [3, 6]]
         return evaluate(leadlag, grid, name="leadlag_15m", agent="ixa",
