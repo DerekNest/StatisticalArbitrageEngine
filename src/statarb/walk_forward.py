@@ -1,5 +1,5 @@
 """
-walk_forward.py — Out-of-sample validation via rolling walk-forward analysis.
+Out-of-sample validation via rolling walk-forward analysis.
 
 CONCEPT: Why walk-forward validation?
   In-sample backtesting is almost always optimistic. The strategy was
@@ -38,22 +38,19 @@ CONCEPT: Interpreting walk-forward results
     - Different pairs dominating in each fold (unstable universe)
 """
 
+from __future__ import annotations
+
 import logging
-import warnings
-from typing import List, Tuple
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
-from config import CFG, BacktestConfig
-from data_pipeline import compute_returns
-from pair_screener import screen_all_sectors, screen_pairs
-from spread_model import compute_spread, detect_regime, fit_ou_process
-from signal_generator import generate_signals, extract_trades, signal_stats
-from backtester import PairsBacktester
-from risk_manager import portfolio_risk_report
+from .backtest import PairsBacktester
+from .config import CFG, Config
+from .strategy import StatsSource, build_pair_model
 
-warnings.filterwarnings("ignore")
 log = logging.getLogger(__name__)
 
 
@@ -65,14 +62,14 @@ def generate_wf_splits(
     index: pd.DatetimeIndex,
     train_years: int = 2,
     test_years: int = 1,
-) -> List[Tuple[pd.DatetimeIndex, pd.DatetimeIndex]]:
+) -> list[tuple[pd.DatetimeIndex, pd.DatetimeIndex]]:
     """
     Generate rolling train/test splits from a date index.
 
     Anchored expanding window: train window slides forward by test_years
     each fold. Returns list of (train_dates, test_dates) tuples.
     """
-    splits = []
+    splits: list[tuple[pd.DatetimeIndex, pd.DatetimeIndex]] = []
     train_days = int(train_years * 252)
     test_days  = int(test_years  * 252)
 
@@ -100,20 +97,44 @@ def generate_wf_splits(
 # Single fold runner
 # ---------------------------------------------------------------------------
 
+def _empty_fold(
+    fold_idx: int, train_idx: pd.DatetimeIndex, test_idx: pd.DatetimeIndex,
+) -> dict[str, Any]:
+    return {"fold": fold_idx + 1,
+            "train_start": str(train_idx[0].date()), "train_end": str(train_idx[-1].date()),
+            "test_start": str(test_idx[0].date()), "test_end": str(test_idx[-1].date()),
+            "n_pairs": 0, "n_trades": 0,
+            "total_return_pct": 0.0, "ann_return_pct": 0.0, "ann_vol_pct": 0.0,
+            "sharpe": np.nan, "sortino": np.nan, "calmar": np.nan,
+            "max_dd_pct": 0.0, "win_days_pct": 0.0}
+
+
 def run_fold(
     fold_idx:    int,
     prices:      pd.DataFrame,
     train_idx:   pd.DatetimeIndex,
     test_idx:    pd.DatetimeIndex,
-    cfg = None,
-) -> dict:
+    cfg:         Config | None = None,
+    stats_source: StatsSource = "forward",
+) -> dict[str, Any]:
     """
     Run one walk-forward fold:
       1. Screen pairs on TRAIN data
       2. Build signals using train-period hedge ratios on TEST data
+         (strategy.build_pair_model — the same code the backtester and
+         live trader use)
       3. Backtest TEST period
       4. Return fold metrics
+
+    stats_source controls where the Kelly sizing statistics and the
+    approval-gate spread quality come from. "forward" (the historical
+    default) computes them on the TEST window, which leaks test-period
+    information into position sizing and pair approval; "lookback"
+    computes them on the TRAIN window only.
     """
+    from .data import build_sector_universe
+    from .screening import screen_all_sectors
+
     cfg = cfg or CFG
     train_prices = prices.loc[train_idx]
     test_prices  = prices.loc[test_idx]
@@ -127,18 +148,14 @@ def run_fold(
     # ------------------------------------------------------------------
     # Step 1: Screen pairs on TRAIN window
     # ------------------------------------------------------------------
-    # We pass ALL data up to the end of the train window (train_prices)
-    # for cointegration tests. The Chow test uses the same train window
-    # internally — within a walk-forward fold this is appropriate since
-    # the "full history" available at that point is the train window.
-    # Cointegration lookback = full train window (no subset).
-    from data_pipeline import build_sector_universe
+    # Cointegration and the Chow test both use the full train window —
+    # within a fold, that is all the history available at that point.
     train_universe = build_sector_universe(train_prices, cfg.sectors)
 
     ranked_pairs = screen_all_sectors(
         train_universe,
         cfg.screen,
-        top_n_per_sector=8,   # keep more candidates at this stage since some may fail quality gate
+        top_n_per_sector=cfg.backtest.top_n_per_sector,
         lookback_days=None,   # use full train window for cointegration
     )
 
@@ -150,29 +167,22 @@ def run_fold(
 
     if ranked_pairs.empty:
         print(f"  Fold {fold_idx+1}: No pairs survived screening")
-        return {"fold": fold_idx + 1,
-                "train_start": str(train_idx[0].date()), "train_end": str(train_idx[-1].date()),
-                "test_start": str(test_idx[0].date()), "test_end": str(test_idx[-1].date()),
-                "n_pairs": 0, "n_trades": 0,
-                "total_return_pct": 0.0, "ann_return_pct": 0.0, "ann_vol_pct": 0.0,
-                "sharpe": np.nan, "sortino": np.nan, "calmar": np.nan,
-                "max_dd_pct": 0.0, "win_days_pct": 0.0}
+        return _empty_fold(fold_idx, train_idx, test_idx)
 
     print(f"  Screened {len(ranked_pairs)} pairs: {list(ranked_pairs['pair'])}")
-    # After line 161 — print(f"  Screened {len(ranked_pairs)} pairs: ...")
-    # Add this:
-    if fold_idx == 3:  # fold 4 only
-        print(f"  [FOLD 4 DEBUG] Pairs entering quality gate:")
-        for _, r in ranked_pairs.iterrows():
-            print(f"    {r['pair']:12s} coint_p={r['coint_pvalue']:.4f} hl={r['half_life']:.1f} hurst={r['hurst_exp']:.3f}")
+    for _, r in ranked_pairs.iterrows():
+        log.debug(f"    {r['pair']:12s} coint_p={r['coint_pvalue']:.4f} "
+                  f"hl={r['half_life']:.1f} hurst={r['hurst_exp']:.3f}")
+
     # ------------------------------------------------------------------
     # Step 2: Build signals on TEST window using TRAIN hedge ratios
     # ------------------------------------------------------------------
-    # KEY: hedge ratio estimated on train, applied to test prices
-    # This is what prevents look-ahead bias in the signal
-    signal_data  = {}
-    signal_stats_list = []
-    spread_quality_list = []
+    # The z-score is seeded with the final `zscore_window` bars of the
+    # TRAIN window so the rolling mean/std are calibrated on test day 1
+    # (no look-ahead — the seed bars are all in the past).
+    signal_data: dict[str, pd.DataFrame] = {}
+    signal_stats_list: list[dict[str, Any]] = []
+    spread_quality_list: list[dict[str, Any]] = []
 
     for _, row in ranked_pairs.iterrows():
         ty, tx = row["ticker_y"], row["ticker_x"]
@@ -181,103 +191,22 @@ def run_fold(
         if ty not in prices.columns or tx not in prices.columns:
             continue
 
-        # Fit hedge ratio on TRAIN
-        train_spread_df = compute_spread(
-            train_prices[ty], train_prices[tx],
-            window=cfg.signal.zscore_window,
-            hedge_method=cfg.signal.hedge_method,
+        model = build_pair_model(
+            ty, tx, train_prices, test_prices, cfg,
+            seed_bars=cfg.signal.zscore_window,
+            min_forward_bars=cfg.backtest.wf_min_forward_bars,
+            stats_source=stats_source,
         )
-        if train_spread_df.empty or train_spread_df["hedge_ratio"].isna().all():
+        if model is None:
             continue
 
-        # Use final train-period hedge ratio for the test period
-        fixed_hedge = float(train_spread_df["hedge_ratio"].dropna().iloc[-1])
-
-        # Apply to TEST prices — but seed the rolling z-score with the
-        # final `w` bars of the TRAIN window so the mean/std are already
-        # calibrated on day 1 of the test period.
-        #
-        # Without seeding, the rolling window needs w bars to warm up,
-        # so z-scores are noisy or NaN for the first ~40 test-period bars.
-        # That kills trade frequency: a 252-bar test year loses ~16% of
-        # its tradeable days before the signal is reliable.
-        #
-        # With seeding: we concatenate train_tail + test prices, compute
-        # rolling stats on the full sequence, then slice back to test-only
-        # rows. No look-ahead — train_tail prices are all in the past.
-        w = cfg.signal.zscore_window
-        seed_bars = w  # use exactly one window of train history as warmup
-
-        train_tail_y = np.log(train_prices[ty].iloc[-seed_bars:])
-        train_tail_x = np.log(train_prices[tx].iloc[-seed_bars:])
-        test_log_y   = np.log(test_prices[ty])
-        test_log_x   = np.log(test_prices[tx])
-
-        combined_log_y = pd.concat([train_tail_y, test_log_y])
-        combined_log_x = pd.concat([train_tail_x, test_log_x])
-        combined_spread = combined_log_y - fixed_hedge * combined_log_x
-
-        spread_mean_full = combined_spread.rolling(w, min_periods=w // 2).mean()
-        spread_std_full  = (combined_spread.rolling(w, min_periods=w // 2)
-                            .std().replace(0, np.nan))
-        zscore_full      = (combined_spread - spread_mean_full) / spread_std_full
-        zscore_sm_full   = zscore_full.ewm(span=3, adjust=False).mean()
-
-        # Slice back to test-period rows only
-        test_idx_set = set(test_prices.index)
-        mask = combined_spread.index.isin(test_idx_set)
-
-        test_spread   = combined_spread[mask]
-        spread_mean   = spread_mean_full[mask]
-        spread_std    = spread_std_full[mask]
-        zscore        = zscore_full[mask]
-        zscore_sm     = zscore_sm_full[mask]
-
-        test_spread_df = pd.DataFrame({
-            "log_y":           combined_log_y[mask],
-            "log_x":           combined_log_x[mask],
-            "hedge_ratio":     fixed_hedge,
-            "spread":          test_spread,
-            "spread_mean":     spread_mean,
-            "spread_std":      spread_std,
-            "zscore":          zscore,
-            "zscore_smoothed": zscore_sm,
-        }).dropna(subset=["zscore_smoothed"])
-
-        if len(test_spread_df) < 20:
-            continue
-            # After the `if len(test_spread_df) < 20: continue` line (~line 230):
-        # Detect regime on test period
-        regimes = detect_regime(test_spread_df)
-
-        # Generate signals
-        sig_df = generate_signals(test_spread_df, cfg.signal, regimes)
-
-        # Extract trades for signal stats
-        trades_df = extract_trades(sig_df, pair_name, test_prices[ty], test_prices[tx])
-        st = signal_stats(sig_df, trades_df, pair_name)
-
-        signal_data[pair_name] = sig_df
-        signal_stats_list.append(st)
-
-        ou = fit_ou_process(test_spread_df["spread"].dropna())
-        from statsmodels.tsa.stattools import adfuller
-        adf_p = adfuller(test_spread_df["spread"].dropna(), maxlag=5, autolag="AIC")[1]
-        spread_quality_list.append({
-            "pair": pair_name,
-            "adf_pvalue": adf_p,
-            "half_life_days": ou["half_life"],
-        })
+        signal_data[pair_name] = model.signals
+        signal_stats_list.append(model.stats)
+        spread_quality_list.append(model.quality)
 
     if not signal_data:
         print(f"  Fold {fold_idx+1}: No signals generated")
-        return {"fold": fold_idx + 1,
-                "train_start": str(train_idx[0].date()), "train_end": str(train_idx[-1].date()),
-                "test_start": str(test_idx[0].date()), "test_end": str(test_idx[-1].date()),
-                "n_pairs": 0, "n_trades": 0,
-                "total_return_pct": 0.0, "ann_return_pct": 0.0, "ann_vol_pct": 0.0,
-                "sharpe": np.nan, "sortino": np.nan, "calmar": np.nan,
-                "max_dd_pct": 0.0, "win_days_pct": 0.0}
+        return _empty_fold(fold_idx, train_idx, test_idx)
 
     signal_stats_df  = pd.DataFrame(signal_stats_list)
     spread_quality_df = pd.DataFrame(spread_quality_list)
@@ -292,17 +221,12 @@ def run_fold(
         signal_stats=signal_stats_df,
         spread_quality=spread_quality_df,
         cfg=cfg.risk,
+        engine_cfg=cfg,
     )
     results = bt.run()
 
     if not results or results["equity_curve"].empty:
-        return {"fold": fold_idx + 1,
-                "train_start": str(train_idx[0].date()), "train_end": str(train_idx[-1].date()),
-                "test_start": str(test_idx[0].date()), "test_end": str(test_idx[-1].date()),
-                "n_pairs": 0, "n_trades": 0,
-                "total_return_pct": 0.0, "ann_return_pct": 0.0, "ann_vol_pct": 0.0,
-                "sharpe": np.nan, "sortino": np.nan, "calmar": np.nan,
-                "max_dd_pct": 0.0, "win_days_pct": 0.0}
+        return _empty_fold(fold_idx, train_idx, test_idx)
 
     m = results["metrics"]
     n_trades = len(results["trades"])
@@ -339,8 +263,9 @@ def run_fold(
 
 def run_walk_forward(
     prices:      pd.DataFrame,
-    cfg = None,
-) -> dict:
+    cfg:         Config | None = None,
+    stats_source: StatsSource = "forward",
+) -> dict[str, Any]:
     """
     Run all walk-forward folds and aggregate results.
     """
@@ -357,11 +282,11 @@ def run_walk_forward(
         print(f"Need at least {cfg.backtest.train_years + cfg.backtest.test_years} years.")
         return {}
 
-    fold_results = []
-    equity_curves = []
+    fold_results: list[dict[str, Any]] = []
+    equity_curves: list[pd.DataFrame] = []
 
     for i, (train_idx, test_idx) in enumerate(splits):
-        result = run_fold(i, prices, train_idx, test_idx, cfg)
+        result = run_fold(i, prices, train_idx, test_idx, cfg, stats_source=stats_source)
         fold_results.append(result)
 
         if "equity_curve" in result:
@@ -376,7 +301,7 @@ def run_walk_forward(
     # Stitch equity curves together for a continuous OOS equity curve
     combined_equity = None
     if equity_curves:
-        combined_equity = _stitch_equity_curves(equity_curves)
+        combined_equity = _stitch_equity_curves(equity_curves, cfg.risk.capital)
 
     # Aggregate stats across folds
     valid = summary_df[summary_df["n_trades"] > 0]
@@ -398,14 +323,14 @@ def run_walk_forward(
     }
 
 
-def _stitch_equity_curves(equity_curves: list) -> pd.Series:
+def _stitch_equity_curves(equity_curves: list[pd.DataFrame], capital: float) -> pd.Series:
     """
     Join per-fold equity curves into a single continuous OOS equity curve.
     Chain-links folds so each fold starts at the ending equity of the previous.
     Returns a pd.Series (not DataFrame) of equity values indexed by date.
     """
-    pieces = []
-    running_equity = CFG.risk.capital
+    pieces: list[pd.Series] = []
+    running_equity = capital
 
     for eq_df in equity_curves:
         series = eq_df["equity"].copy()
@@ -429,31 +354,24 @@ def _stitch_equity_curves(equity_curves: list) -> pd.Series:
 
 
 # ---------------------------------------------------------------------------
-# Main
+# CLI stage
 # ---------------------------------------------------------------------------
 
-if __name__ == "__main__":
-    import os
-    from data_pipeline import download_prices, validate_and_clean
+def main(cfg: Config | None = None, stats_source: StatsSource = "forward") -> None:
+    from .data import load_clean_prices
 
-    cfg = CFG
-    os.makedirs("results", exist_ok=True)
+    cfg = cfg or CFG
+    Path("results").mkdir(exist_ok=True)
 
     print("\n" + "="*60)
-    print("  SPRINT 4 — WALK-FORWARD VALIDATION")
+    print("  WALK-FORWARD VALIDATION")
     print("="*60)
 
-    # Load data — use extended window for meaningful WF splits
-    all_tickers = [t for tickers in cfg.sectors.values() for t in tickers]
-    raw_prices  = download_prices(all_tickers, cfg.data.start_date, cfg.data.end_date)
-    prices, _   = validate_and_clean(raw_prices, cfg.data.min_history)
-
-    wf_results = run_walk_forward(prices, cfg)
+    prices = load_clean_prices(cfg)
+    wf_results = run_walk_forward(prices, cfg, stats_source=stats_source)
 
     if not wf_results:
-        print("\nNot enough data for walk-forward. Increase date range in config.py:")
-        print("  start_date = '2018-01-01'")
-        print("  end_date   = '2024-01-01'")
+        print("\nNot enough data for walk-forward. Increase the date range in config.py.")
     else:
         summary = wf_results["fold_summary"]
         agg     = wf_results["aggregate"]
@@ -469,7 +387,7 @@ if __name__ == "__main__":
         print(f"  Total OOS trades:     {agg['total_oos_trades']}")
         print(f"{'='*60}")
 
-        print(f"\n--- Per-Fold Results (OOS only) ---")
+        print("\n--- Per-Fold Results (OOS only) ---")
         display_cols = ["fold", "test_start", "test_end", "n_pairs",
                         "n_trades", "total_return_pct", "sharpe", "max_dd_pct"]
         print(summary[display_cols].to_string(index=False))
@@ -478,5 +396,9 @@ if __name__ == "__main__":
         if wf_results["combined_equity"] is not None:
             wf_results["combined_equity"].to_csv("results/wf_equity_curve.csv")
 
-        print(f"\n✓ Walk-forward results saved to results/")
-        print(f"  Next step: run dashboard.py")
+        print("\n✓ Walk-forward results saved to results/")
+        print("  Next step: statarb report")
+
+
+if __name__ == "__main__":
+    main()

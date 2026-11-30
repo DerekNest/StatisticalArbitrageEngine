@@ -1,5 +1,5 @@
 """
-data_pipeline.py — Download, cache, and validate price data.
+Download, cache, and validate price data.
 Supports both daily (1d) and hourly (1h) resolutions via DATA_MODE in config.py.
 
 CONCEPT: Why adjusted close prices?
@@ -29,22 +29,19 @@ CONCEPT: Why Parquet caching?
   never collide on disk.
 """
 
+from __future__ import annotations
+
 import datetime
 import logging
-import warnings
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Any
 
 import numpy as np
 import pandas as pd
-import yfinance as yf
 
-from config import CFG, SECTORS, DATA_MODE
+from .config import CFG, DATA_MODE, SECTORS, Config
 
-warnings.filterwarnings("ignore", category=FutureWarning)
-warnings.filterwarnings("ignore", category=UserWarning)
-logging.basicConfig(level=logging.INFO,
-                    format="%(asctime)s | %(levelname)s | %(message)s")
 log = logging.getLogger(__name__)
 
 _SESSION_START = datetime.time(9, 30)
@@ -56,9 +53,9 @@ _SESSION_END   = datetime.time(16, 0)
 # ---------------------------------------------------------------------------
 
 def download_prices(
-    tickers: list,
-    start: str,
-    end: str,
+    tickers: Sequence[str],
+    start: str | None,
+    end: str | None,
     interval: str = "1d",
     cache_dir: str = "data/",
     force_refresh: bool = False,
@@ -93,11 +90,15 @@ def download_prices(
     log.info(f"Downloading {len(tickers)} tickers "
              f"({interval}) {start or 'max'} -> {end or 'today'}...")
 
-    kwargs = dict(auto_adjust=True, progress=True, threads=True)
-    if start: kwargs["start"] = start
-    if end:   kwargs["end"]   = end
+    import yfinance as yf  # imported lazily: network-only dependency
 
-    raw = yf.download(tickers, interval=interval, **kwargs)
+    kwargs: dict[str, Any] = dict(auto_adjust=True, progress=True, threads=True)
+    if start:
+        kwargs["start"] = start
+    if end:
+        kwargs["end"] = end
+
+    raw = yf.download(list(tickers), interval=interval, **kwargs)
 
     prices = raw["Close"] if isinstance(raw.columns, pd.MultiIndex) else \
              raw[["Close"]].rename(columns={"Close": tickers[0]})
@@ -142,7 +143,7 @@ def validate_and_clean(
     min_history: int = 252,
     max_missing_pct: float = 0.02,
     interval: str = "1d",
-) -> Tuple[pd.DataFrame, pd.DataFrame]:
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
     Remove tickers that do not meet data quality standards.
 
@@ -213,8 +214,8 @@ def compute_returns(prices: pd.DataFrame, log_returns: bool = True) -> pd.DataFr
 
 def build_sector_universe(
     prices: pd.DataFrame,
-    sectors: dict = None,
-) -> Dict[str, pd.DataFrame]:
+    sectors: Mapping[str, Sequence[str]] | None = None,
+) -> dict[str, pd.DataFrame]:
     """
     Split cleaned prices into sector sub-frames.
 
@@ -224,7 +225,7 @@ def build_sector_universe(
     explicit factor neutralisation to be reliable.
     """
     sectors  = sectors or SECTORS
-    universe = {}
+    universe: dict[str, pd.DataFrame] = {}
 
     for sector, tickers in sectors.items():
         available = [t for t in tickers if t in prices.columns]
@@ -259,40 +260,43 @@ def price_summary(prices: pd.DataFrame, interval: str = "1d") -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------------
-# Main
+# Convenience loader used by every pipeline stage
 # ---------------------------------------------------------------------------
 
-if __name__ == "__main__":
-    import os
-    cfg = CFG
-    os.makedirs(cfg.data.cache_dir, exist_ok=True)
-    os.makedirs("results", exist_ok=True)
+def load_clean_prices(cfg: Config | None = None) -> pd.DataFrame:
+    """Download (or load cached) prices for the configured universe and clean them."""
+    cfg = cfg or CFG
+    all_tickers = [t for tickers in cfg.sectors.values() for t in tickers]
+    raw = download_prices(
+        all_tickers, cfg.data.start_date, cfg.data.end_date,
+        interval=cfg.data.interval, cache_dir=cfg.data.cache_dir,
+    )
+    prices, _ = validate_and_clean(raw, cfg.data.min_history, interval=cfg.data.interval)
+    return prices
+
+
+# ---------------------------------------------------------------------------
+# CLI stage
+# ---------------------------------------------------------------------------
+
+def main(cfg: Config | None = None) -> None:
+    cfg = cfg or CFG
+    Path(cfg.data.cache_dir).mkdir(parents=True, exist_ok=True)
+    Path("results").mkdir(exist_ok=True)
 
     print("\n" + "="*60)
     print(f"  DATA PIPELINE  [mode={DATA_MODE}  interval={cfg.data.interval}]")
     print("="*60)
 
-    if DATA_MODE == "1h":
-        print(f"\n  ⚠  Hourly mode: yfinance limit = last 730 days")
-        print(f"     For multi-year hourly history: Polygon.io / Alpaca / EODHD\n")
+    if cfg.data.interval == "1h":
+        print("\n  ⚠  Hourly mode: yfinance limit = last 730 days")
+        print("     For multi-year hourly history: Polygon.io / Alpaca / EODHD\n")
 
     all_tickers = [t for tickers in cfg.sectors.values() for t in tickers]
     print(f"Universe: {len(all_tickers)} tickers across {len(cfg.sectors)} sectors")
     print(f"Sectors:  {list(cfg.sectors.keys())}\n")
 
-    raw_prices = download_prices(
-        tickers=all_tickers,
-        start=cfg.data.start_date,
-        end=cfg.data.end_date,
-        interval=cfg.data.interval,
-        cache_dir=cfg.data.cache_dir,
-    )
-
-    prices, _ = validate_and_clean(
-        raw_prices,
-        min_history=cfg.data.min_history,
-        interval=cfg.data.interval,
-    )
+    prices = load_clean_prices(cfg)
 
     print("\n--- Sector universe ---")
     universe = build_sector_universe(prices, cfg.sectors)
@@ -301,8 +305,12 @@ if __name__ == "__main__":
     print(price_summary(prices, cfg.data.interval).head(5).to_string())
 
     total_pairs = sum(len(v.columns)*(len(v.columns)-1)//2 for v in universe.values())
-    print(f"\n✓ Pipeline ready")
+    print("\n✓ Pipeline ready")
     print(f"  Tickers:         {len(prices.columns)}")
     print(f"  Bars:            {len(prices)}")
     print(f"  Candidate pairs: {total_pairs}")
-    print(f"  Next step:       python pair_screener.py")
+    print("  Next step:       statarb screen")
+
+
+if __name__ == "__main__":
+    main()

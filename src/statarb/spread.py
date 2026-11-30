@@ -1,5 +1,5 @@
 """
-spread_model.py — Model the spread between a cointegrated pair.
+Model the spread between a cointegrated pair.
 
 CONCEPT: The spread as a tradeable instrument
   Once we have a cointegrated pair (Y, X), we define the spread:
@@ -11,7 +11,7 @@ CONCEPT: The spread as a tradeable instrument
   z-score — our primary trading signal.
 
 CONCEPT: Rolling vs fixed hedge ratio
-  The OLS hedge ratio β we computed in Sprint 1 used the full history.
+  The OLS hedge ratio β estimated during screening uses the whole screening window.
   In live trading we only know the past. We use a ROLLING window so that
   β adapts as the relationship evolves — this is crucial for avoiding
   look-ahead bias and for capturing structural shifts in the relationship.
@@ -40,9 +40,11 @@ CONCEPT: Ornstein-Uhlenbeck process
     - Whether the pair is currently in a "good regime" for trading
 """
 
+from __future__ import annotations
+
 import logging
-import warnings
-from typing import Optional, Tuple
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -50,10 +52,14 @@ from statsmodels.regression.linear_model import OLS
 from statsmodels.tools import add_constant
 from statsmodels.tsa.stattools import adfuller
 
-from config import CFG, SignalConfig
+from .config import CFG, Config
 
-warnings.filterwarnings("ignore")
 log = logging.getLogger(__name__)
+
+SPREAD_COLUMNS = [
+    "log_y", "log_x", "hedge_ratio", "spread",
+    "spread_mean", "spread_std", "zscore", "zscore_smoothed",
+]
 
 
 # ---------------------------------------------------------------------------
@@ -65,6 +71,7 @@ def compute_spread(
     price_x: pd.Series,
     window: int = 60,
     hedge_method: str = "ols",
+    ema_span: int = 3,
 ) -> pd.DataFrame:
     """
     Compute the spread, rolling hedge ratio, and z-score for a pair.
@@ -111,10 +118,92 @@ def compute_spread(
     # Z-score: how many standard deviations is the spread from its mean?
     df["zscore"] = (df["spread"] - df["spread_mean"]) / df["spread_std"]
 
-    # Smoothed z-score: 3-day EMA reduces tick noise without much lag
-    df["zscore_smoothed"] = df["zscore"].ewm(span=3, adjust=False).mean()
+    # Smoothed z-score: short EMA reduces tick noise without much lag
+    df["zscore_smoothed"] = df["zscore"].ewm(span=ema_span, adjust=False).mean()
 
     return df
+
+
+def last_hedge_ratio(spread_df: pd.DataFrame) -> float | None:
+    """Final non-NaN hedge ratio of a spread frame, or None if there is none."""
+    if spread_df.empty:
+        return None
+    hedges = spread_df["hedge_ratio"].dropna()
+    if hedges.empty:
+        return None
+    return float(hedges.iloc[-1])
+
+
+def build_forward_spread(
+    lookback_y: pd.Series,
+    lookback_x: pd.Series,
+    forward_y: pd.Series,
+    forward_x: pd.Series,
+    hedge_ratio: float,
+    window: int,
+    seed_bars: int = 0,
+    ema_span: int = 3,
+) -> pd.DataFrame:
+    """
+    Spread and z-score over a forward (trading) window with a FIXED hedge ratio.
+
+    This is the one place the engine turns "β estimated in the past" into
+    tradeable z-scores. The backtester, walk-forward and live trader all
+    call it, so they cannot drift apart.
+
+    Parameters
+    ----------
+    lookback_y, lookback_x : prices strictly available before the forward window
+                             (only used for seeding; may overlap the first
+                             forward bar, which is ignored)
+    forward_y, forward_x   : prices of the window being traded
+    hedge_ratio            : β fixed at the end of the lookback window
+    window                 : rolling window for the spread mean / std
+    seed_bars              : number of lookback bars prepended so the rolling
+                             statistics are already calibrated on forward day 1.
+                             0 = no seeding (warm-up happens inside the window).
+    ema_span               : span of the EMA applied to the z-score
+
+    Returns
+    -------
+    DataFrame indexed like the forward window (rows whose smoothed z-score is
+    still NaN are dropped) with columns ``SPREAD_COLUMNS``.
+
+    No look-ahead: every statistic at bar t uses bars ≤ t, and the seed bars
+    are all dated before the first forward bar.
+    """
+    if forward_y.empty:
+        return pd.DataFrame(columns=SPREAD_COLUMNS)
+
+    log_y = np.log(forward_y)
+    log_x = np.log(forward_x)
+
+    if seed_bars > 0:
+        first = forward_y.index[0]
+        seed_y = lookback_y[lookback_y.index < first].iloc[-seed_bars:]
+        seed_x = lookback_x[lookback_x.index < first].iloc[-seed_bars:]
+        log_y = pd.concat([np.log(seed_y), log_y])
+        log_x = pd.concat([np.log(seed_x), log_x])
+
+    spread = log_y - hedge_ratio * log_x
+    spread_mean = spread.rolling(window, min_periods=window // 2).mean()
+    spread_std = spread.rolling(window, min_periods=window // 2).std().replace(0, np.nan)
+    zscore = (spread - spread_mean) / spread_std
+    zscore_sm = zscore.ewm(span=ema_span, adjust=False).mean()
+
+    df = pd.DataFrame({
+        "log_y":           log_y,
+        "log_x":           log_x,
+        "hedge_ratio":     hedge_ratio,
+        "spread":          spread,
+        "spread_mean":     spread_mean,
+        "spread_std":      spread_std,
+        "zscore":          zscore,
+        "zscore_smoothed": zscore_sm,
+    })
+    if seed_bars > 0:
+        df = df[df.index.isin(forward_y.index)]
+    return df.dropna(subset=["zscore_smoothed"])
 
 
 def _rolling_ols_hedge(
@@ -131,8 +220,8 @@ def _rolling_ols_hedge(
     """
     n = len(log_y)
     betas = np.full(n, np.nan)
-    y_arr = log_y.values
-    x_arr = log_x.values
+    y_arr = log_y.to_numpy()
+    x_arr = log_x.to_numpy()
 
     for i in range(window - 1, n):
         y_w = y_arr[i - window + 1 : i + 1]
@@ -159,46 +248,47 @@ def _kalman_filter_hedge(log_y: pd.Series, log_x: pd.Series) -> pd.Series:
     """
     n = len(log_y)
     betas = np.zeros(n)
-    
+
     # Initial state guess
     beta = log_y.iloc[0] / log_x.iloc[0] if log_x.iloc[0] != 0 else 1.0
     P = 1.0           # Initial estimate error covariance
     V_w = 1e-5        # Process noise variance (how fast true beta can change)
     V_v = 1e-3        # Measurement noise variance (volatility of the spread)
-    
-    y_vals = log_y.values
-    x_vals = log_x.values
-    
+
+    y_vals = log_y.to_numpy()
+    x_vals = log_x.to_numpy()
+
     for i in range(n):
         x_i = x_vals[i]
         y_i = y_vals[i]
-        
+
         # Predict step (assume beta stays the same, but uncertainty grows)
         P = P + V_w
-        
+
         # Measurement update step
         y_pred = beta * x_i
         error = y_i - y_pred
-        
+
         # Kalman Gain (how much should we trust the new error vs our old estimate?)
         S = (x_i ** 2) * P + V_v
         K = (P * x_i) / S
-        
+
         # Update the state (the new beta)
         beta = beta + K * error
-        
+
         # Update the uncertainty
         P = (1 - K * x_i) * P
-        
+
         betas[i] = beta
-        
+
     return pd.Series(betas, index=log_y.index)
+
 
 # ---------------------------------------------------------------------------
 # OU process parameter estimation
 # ---------------------------------------------------------------------------
 
-def fit_ou_process(spread: pd.Series) -> dict:
+def fit_ou_process(spread: pd.Series) -> dict[str, float]:
     """
     Fit an Ornstein-Uhlenbeck process to the spread:
         dS_t = κ(μ - S_t)dt + σ dW_t
@@ -228,7 +318,7 @@ def fit_ou_process(spread: pd.Series) -> dict:
 
     if kappa <= 0:
         # Not mean-reverting
-        return {"kappa": 0, "mu": float(spread.mean()), "sigma": resid_std,
+        return {"kappa": 0.0, "mu": float(spread.mean()), "sigma": resid_std,
                 "half_life": float("inf"), "mean_reversion_strength": 0.0}
 
     mu       = alpha / (kappa * dt)
@@ -237,15 +327,15 @@ def fit_ou_process(spread: pd.Series) -> dict:
 
     # Mean reversion strength: |β| / se(β) — a t-stat for mean reversion
     # Higher = more confident the spread actually reverts
-    mr_strength = abs(beta) / model.bse.iloc[1]
+    mr_strength = abs(beta) / float(model.bse.iloc[1])
 
     return {
-        "kappa":                  round(kappa, 4),
-        "mu":                     round(mu, 6),
-        "sigma":                  round(sigma_ou, 6),
-        "half_life":              round(half_life, 2),
-        "mean_reversion_strength": round(mr_strength, 2),
-        "r_squared":              round(model.rsquared, 4),
+        "kappa":                  round(float(kappa), 4),
+        "mu":                     round(float(mu), 6),
+        "sigma":                  round(float(sigma_ou), 6),
+        "half_life":              round(float(half_life), 2),
+        "mean_reversion_strength": round(float(mr_strength), 2),
+        "r_squared":              round(float(model.rsquared), 4),
     }
 
 
@@ -301,7 +391,7 @@ def detect_regime(
 def spread_quality_report(
     spread_df: pd.DataFrame,
     pair_name: str,
-) -> dict:
+) -> dict[str, Any]:
     """
     Compute key quality metrics for a spread.
     Use this to quickly assess whether a pair is still worth trading.
@@ -311,7 +401,7 @@ def spread_quality_report(
     ou = fit_ou_process(spread)
 
     # ADF test (re-check stationarity on actual rolling spread)
-    adf_stat, adf_pvalue, *_ = adfuller(spread, maxlag=5, autolag="AIC")
+    _, adf_pvalue, *_ = adfuller(spread, maxlag=5, autolag="AIC")
 
     # Zero crossings per year — how often does the spread cross its mean?
     # More crossings = more trading opportunities
@@ -337,117 +427,22 @@ def spread_quality_report(
 
 
 # ---------------------------------------------------------------------------
-# Visualisation helper (Plotly)
+# CLI stage
 # ---------------------------------------------------------------------------
 
-def plot_spread(
-    spread_df: pd.DataFrame,
-    pair_name: str,
-    entry_z: float = 2.0,
-    exit_z: float = 0.5,
-    stop_z: float = 3.5,
-    show: bool = True,
-) -> object:
-    """
-    Plot price ratio, spread, and z-score for a pair.
-    Returns the figure object so it can be saved or embedded.
-    """
-    try:
-        import plotly.graph_objects as go
-        from plotly.subplots import make_subplots
-    except ImportError:
-        log.warning("plotly not installed — skipping plot")
-        return None
+def main(cfg: Config | None = None, show_plot: bool = True) -> None:
+    from .data import load_clean_prices
+    from .report import plot_spread
 
-    fig = make_subplots(
-        rows=3, cols=1,
-        shared_xaxes=True,
-        subplot_titles=["Log Prices", "Spread (log_y − β·log_x)", "Z-Score"],
-        vertical_spacing=0.08,
-        row_heights=[0.3, 0.3, 0.4],
-    )
-
-    # --- Row 1: Log prices ---
-    fig.add_trace(go.Scatter(
-        x=spread_df.index, y=spread_df["log_y"],
-        name=pair_name.split("/")[0], line=dict(color="#4f8ef7", width=1.5)
-    ), row=1, col=1)
-    fig.add_trace(go.Scatter(
-        x=spread_df.index, y=spread_df["log_x"],
-        name=pair_name.split("/")[1], line=dict(color="#f7884f", width=1.5)
-    ), row=1, col=1)
-
-    # --- Row 2: Spread ---
-    fig.add_trace(go.Scatter(
-        x=spread_df.index, y=spread_df["spread"],
-        name="Spread", line=dict(color="#aaaaaa", width=1.2)
-    ), row=2, col=1)
-    fig.add_trace(go.Scatter(
-        x=spread_df.index, y=spread_df["spread_mean"],
-        name="Rolling mean", line=dict(color="#ffffff", width=1, dash="dash")
-    ), row=2, col=1)
-
-    # --- Row 3: Z-score with trade zones ---
-    fig.add_trace(go.Scatter(
-        x=spread_df.index, y=spread_df["zscore_smoothed"],
-        name="Z-score", line=dict(color="#a78bfa", width=1.5)
-    ), row=3, col=1)
-
-    # Add threshold lines
-    for z, color, label in [
-        ( entry_z, "#22c55e", f"Entry (+{entry_z})"),
-        (-entry_z, "#22c55e", f"Entry (−{entry_z})"),
-        ( exit_z,  "#facc15", f"Exit (+{exit_z})"),
-        (-exit_z,  "#facc15", f"Exit (−{exit_z})"),
-        ( stop_z,  "#ef4444", f"Stop (+{stop_z})"),
-        (-stop_z,  "#ef4444", f"Stop (−{stop_z})"),
-        (0,        "#888888", "Mean"),
-    ]:
-        fig.add_hline(y=z, line_color=color, line_width=1,
-                      line_dash="dot" if abs(z) != stop_z else "dash",
-                      annotation_text=label if z > 0 else "",
-                      annotation_position="top right", row=3, col=1)
-
-    fig.update_layout(
-        title=dict(text=f"Spread Analysis: {pair_name}", font=dict(size=16)),
-        paper_bgcolor="#111827",
-        plot_bgcolor="#1f2937",
-        font=dict(color="#e5e7eb", family="monospace"),
-        legend=dict(orientation="h", y=-0.05),
-        height=700,
-        margin=dict(l=50, r=50, t=60, b=50),
-    )
-    fig.update_xaxes(gridcolor="#374151", showgrid=True)
-    fig.update_yaxes(gridcolor="#374151", showgrid=True)
-
-    if show:
-        fig.show()
-
-    return fig
-
-
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
-
-if __name__ == "__main__":
-    import os
-    from data_pipeline import download_prices, validate_and_clean, build_sector_universe
-
-    cfg = CFG
-    os.makedirs("results", exist_ok=True)
+    cfg = cfg or CFG
+    Path("results").mkdir(exist_ok=True)
 
     print("\n" + "="*60)
-    print("  SPRINT 2 — SPREAD MODEL")
+    print("  SPREAD MODEL")
     print("="*60)
 
-    # Load data
-    all_tickers = [t for tickers in cfg.sectors.values() for t in tickers]
-    raw_prices = download_prices(all_tickers, cfg.data.start_date, cfg.data.end_date)
-    prices, _ = validate_and_clean(raw_prices, cfg.data.min_history)
+    prices = load_clean_prices(cfg)
 
-    # Load top pairs from Sprint 1
-    import pandas as pd
     ranked_pairs = pd.read_csv("results/ranked_pairs.csv")
     # Hard filter: ensure coint_pvalue is genuinely below threshold
     ranked_pairs = ranked_pairs[ranked_pairs["coint_pvalue"] < cfg.screen.coint_pvalue_threshold]
@@ -455,8 +450,8 @@ if __name__ == "__main__":
 
     print(f"\nAnalysing top {len(top_pairs)} pairs...\n")
 
-    quality_reports = []
-    spread_data = {}   # save for signal generator
+    quality_reports: list[dict[str, Any]] = []
+    spread_data: dict[str, pd.DataFrame] = {}
 
     for _, row in top_pairs.iterrows():
         ty, tx = row["ticker_y"], row["ticker_x"]
@@ -474,14 +469,11 @@ if __name__ == "__main__":
             price_y, price_x,
             window=cfg.signal.zscore_window,
             hedge_method=cfg.signal.hedge_method,
+            ema_span=cfg.signal.zscore_ema_span,
         )
 
         # OU fit
         ou_params = fit_ou_process(spread_df["spread"].dropna())
-
-        # Regime
-        regimes = detect_regime(spread_df)
-        regime_counts = regimes.value_counts().to_dict()
 
         # Quality report
         qr = spread_quality_report(spread_df, pair_name)
@@ -498,9 +490,9 @@ if __name__ == "__main__":
     # Save quality report
     qr_df = pd.DataFrame(quality_reports)
     qr_df.to_csv("results/spread_quality.csv", index=False)
-    print(f"\n--- Spread Quality Report ---")
+    print("\n--- Spread Quality Report ---")
     print(qr_df.to_string(index=False))
-    print(f"\n✓ Saved spread quality to results/spread_quality.csv")
+    print("\n✓ Saved spread quality to results/spread_quality.csv")
 
     # Plot the best pair
     best = top_pairs.iloc[0]
@@ -513,6 +505,11 @@ if __name__ == "__main__":
             entry_z=cfg.signal.entry_z,
             exit_z=cfg.signal.exit_z,
             stop_z=cfg.signal.stop_z,
+            show=show_plot,
         )
 
-    print("\n  Next step: run signal_generator.py")
+    print("\n  Next step: statarb signals")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,65 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "statarb"
+version = "0.2.0"
+description = "S&P 500 pairs-trading engine: cointegration screening, event-driven backtest, walk-forward validation and Alpaca live execution"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.0,<3",
+    "pandas>=2.2,<4",
+    "scipy>=1.11",
+    "statsmodels>=0.14",
+    "plotly>=5.18",
+    "pyarrow>=14",
+    "requests>=2.31",
+    "yfinance>=0.2.40",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "pytest-cov>=5",
+    "ruff>=0.6",
+    "mypy>=1.10",
+    "types-requests",
+]
+
+[project.scripts]
+statarb = "statarb.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+filterwarnings = [
+    "ignore::FutureWarning",
+    "ignore::RuntimeWarning",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+# The codebase aligns assignments and dict values in columns on purpose.
+ignore = ["E221", "E222", "E241", "E272", "E731", "B905"]
+
+[tool.ruff.lint.per-file-ignores]
+"scripts/*" = ["E402", "E501"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src/statarb"]
+ignore_missing_imports = true
+check_untyped_defs = true
+disallow_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
