@@ -2,6 +2,8 @@
 
 S&P 500 pairs trading system built in Python. Event-driven backtester with quarterly re-screening, walk-forward validated out-of-sample performance.
 
+[![CI](https://github.com/DerekNest/StatisticalArbitrageEngine/actions/workflows/ci.yml/badge.svg)](https://github.com/DerekNest/StatisticalArbitrageEngine/actions/workflows/ci.yml)
+
 ---
 
 ## Results (Out-of-Sample, Walk-Forward Validated)
@@ -35,19 +37,29 @@ All metrics are computed exclusively on out-of-sample test periods. No in-sample
 
 ## Architecture
 
+One installable package, `statarb`, under `src/`:
+
 ```
-pair_screener.py     — Cointegration screening with structural break detection
-spread_model.py      — Rolling hedge ratio, z-score, OU process fitting, regime detection
-signal_generator.py  — Entry/exit signal generation from z-score crossings
-backtester.py        — Event-driven simulation with quarterly re-screening
-risk_manager.py      — Kelly sizing, drawdown monitor, MTM circuit breakers
-walk_forward.py      — Rolling train/test validation across non-overlapping folds
-param_optimizer.py   — Grid search over signal parameters, evaluated on OOS Sharpe
-dashboard.py         — Interactive Plotly HTML dashboard
-config.py            — Central parameter store
-data_pipeline.py     — yfinance download, caching, validation
-live_trader.py       — End-of-day live execution via Alpaca Markets
+src/statarb/
+  config.py        Central parameter store (CFG, make_config)
+  data.py          yfinance download, parquet caching, validation
+  screening.py     Cointegration screening with structural break detection
+  spread.py        Rolling hedge ratio, spread / z-score, OU fit, regime detection
+  signals.py       Entry/exit state machine from z-score crossings
+  sizing.py        Kelly sizing, costs, drawdown monitor, per-pair loss cap
+  strategy.py      build_pair_model — the shared spread → signals → stats path
+  backtest.py      Event-driven simulation with quarterly re-screening
+  walk_forward.py  Rolling train/test validation across non-overlapping folds
+  optimizer.py     Grid search over signal parameters
+  metrics.py       Sharpe, Sortino, Calmar, drawdown from an equity curve
+  report.py        Interactive Plotly HTML dashboard
+  live/            End-of-day execution via Alpaca (trader.py, alpaca.py)
+  cli.py           `statarb <command>` entry point
+tests/             pytest suite (synthetic data, no network)
+scripts/           paper_smoke_test.py — manual check against an Alpaca paper account
 ```
+
+**One code path for research and trading.** The backtester's quarterly rescreen, every walk-forward fold and the live trader all build their signals through `strategy.build_pair_model`, and all size positions through `sizing.target_notional` / `sizing.size_pair_legs`. A change to the spread, signal or sizing logic therefore applies to all three at once.
 
 ---
 
@@ -55,7 +67,7 @@ live_trader.py       — End-of-day live execution via Alpaca Markets
 
 ### Universe
 
-118 S&P 500 stocks screened sector-by-sector across ten sectors. Cross-sector pairs are excluded — same-sector stocks share macro exposures that drive genuine cointegration.
+101 S&P 500 stocks screened sector-by-sector across eight sectors (`SECTORS` in `config.py`). Cross-sector pairs are excluded — same-sector stocks share macro exposures that drive genuine cointegration.
 
 | Sector | Rationale |
 |--------|-----------|
@@ -67,12 +79,10 @@ live_trader.py       — End-of-day live execution via Alpaca Markets
 | Homebuilders | Shared input costs (lumber, land, labour) and mortgage rate exposure |
 | Industrials | Capital goods manufacturers sharing input costs and demand cycles |
 | Real Estate | Rate-sensitive REITs with sector-anchored cap rate exposure |
-| Telecom | Regulated duopoly (T/VZ) with near-identical capex cycle and revenue mix |
-| Consumer Staples | Tight sub-sector pairs (KO/PEP, PG/CL) anchored to commodity input costs |
 
 **Why not Technology or Consumer Discretionary:** Momentum-driven equities violate the stationarity assumption. Hedge ratios drift irreversibly as one leg compounds at multiples of the other — the spread widens without bound rather than mean-reverting.
 
-**Why not Materials or broad Consumer Staples:** Materials (LIN, SHW, FCX, NEM) is a mixed universe without tight enough shared factor exposure — zero cointegrated pairs across all four walk-forward folds. A broad staples universe failed the correlation pre-filter across all 78 candidate pairs. The staples universe here is restricted to tight sub-sectors (beverages, HPC/food) where shared factor exposure is genuine.
+**Why not Materials or Consumer Staples:** Materials (LIN, SHW, FCX, NEM) is a mixed universe without tight enough shared factor exposure — zero cointegrated pairs across all four walk-forward folds. A broad staples universe failed the correlation pre-filter across all 78 candidate pairs.
 
 ### Pair Screening
 
@@ -143,70 +153,86 @@ Four non-overlapping folds over 2018–2024. Train periods are used only for pai
 
 ### Parameter Optimisation
 
-Signal parameters selected via grid search over 48 valid combinations, evaluated exclusively on OOS Sharpe. The objective penalises fold-to-fold inconsistency (0.5 × std of fold Sharpes), excessive drawdown (0.1 × excess above 15%), and sparse signals (flat 0.20 penalty for < 5 trades per fold).
+Signal parameters selected via grid search over 56 valid combinations, evaluated exclusively on OOS Sharpe. The objective penalises fold-to-fold inconsistency (0.5 × std of fold Sharpes), excessive drawdown (0.1 × excess above 15%), and sparse signals (flat 0.20 penalty for < 5 trades per fold).
 
 Final parameters: `entry_z = 2.2`, `exit_z = 0.5`, `stop_z = 3.2`.
 
 ---
 
-## Live Trading
+## Installation
 
-`live_trader.py` connects to Alpaca Markets via REST API. Paper trading enabled by default — set `PAPER_TRADING = False` only after 4+ weeks of paper validation.
-
-### Setup
+Python 3.12 or newer.
 
 ```bash
-pip install requests pandas numpy yfinance
-
-# PowerShell
-$env:ALPACA_API_KEY    = "PKxxxxxxxxxxxxxxxxxxxxxxxx"
-$env:ALPACA_API_SECRET = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt -e .        # exact pinned versions
+# or, for development (tests, lint, type checks):
+pip install -r requirements-dev.txt -e .
 ```
 
-### Running
-
-```bash
-python test_live_trader.py   # end-to-end test (7 checks, all paper)
-python live_trader.py        # end-of-day execution
-```
-
-Schedule `live_trader.py` at 3:50pm ET daily. Orders are submitted as market-on-close (MOC).
+`requirements.txt` / `requirements-dev.txt` are fully pinned lock files; `pyproject.toml` holds the compatible version ranges.
 
 ---
 
 ## Running the Research Pipeline
 
-### Prerequisites
-
 ```bash
-pip install pandas numpy statsmodels scipy yfinance plotly pyarrow
+statarb data            # download and cache prices
+statarb screen          # find cointegrated pairs → results/ranked_pairs.csv
+statarb spread          # spread quality report (--no-plot to skip the chart)
+statarb signals         # entry/exit signal statistics
+statarb backtest        # event-driven backtest with quarterly rescreens
+statarb walk-forward    # OOS walk-forward validation
+statarb report          # interactive HTML dashboard → results/dashboard.html
 ```
 
-### Pipeline
-
-```bash
-python data_pipeline.py    # download and cache prices
-python pair_screener.py    # find cointegrated pairs
-python spread_model.py     # build spreads and z-scores
-python signal_generator.py # generate entry/exit signals
-python backtester.py       # event-driven IS backtest
-python walk_forward.py     # OOS walk-forward validation
-python dashboard.py        # interactive HTML dashboard
-```
+Every stage also runs as a module, e.g. `python -m statarb.walk_forward`.
 
 ### Parameter optimisation (optional, ~30–60 min)
 
 ```bash
-python param_optimizer.py
-python param_optimizer.py --resume     # resume after interruption
-python param_optimizer.py --workers 4  # control parallelism
+statarb optimize
+statarb optimize --resume       # resume after interruption
+statarb optimize --workers 4    # control parallelism
 ```
+
+---
+
+## Live Trading
+
+`statarb live` connects to Alpaca Markets via REST API. Paper trading is enabled by default — set `LiveConfig.paper_trading = False` only after 4+ weeks of paper validation.
+
+The live trader uses the same pair model, sizing and circuit breakers as the backtester: β is fixed at the last rescreen, the z-score is seeded from the screening window, Kelly sizing uses each pair's lookback statistics (capped at `LiveConfig.max_pair_notional_frac`, 12% by default), and the drawdown monitor and per-pair loss cap (realised + unrealised) follow the same rules.
+
+### Setup
+
+```bash
+# PowerShell
+$env:ALPACA_API_KEY    = "PKxxxxxxxxxxxxxxxxxxxxxxxx"
+$env:ALPACA_API_SECRET = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+
+# bash
+export ALPACA_API_KEY=PKxxxxxxxxxxxxxxxxxxxxxxxx
+export ALPACA_API_SECRET=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+```
+
+Never commit keys or a `.env` file; `.gitignore` excludes them.
+
+### Running
+
+```bash
+python scripts/paper_smoke_test.py   # end-to-end check against your paper account (7 checks)
+statarb live                         # end-of-day execution
+```
+
+Schedule `statarb live` at 3:50pm ET daily. Orders are submitted as market-on-close (MOC). Runtime state (`live_state.json`, `live_ranked_pairs.csv`, `live_logs/`) is written to the working directory and is not tracked by git.
 
 ---
 
 ## Configuration
 
-All parameters in `config.py`:
+All parameters live in `src/statarb/config.py` as dataclasses (`DataConfig`, `ScreenConfig`, `SignalConfig`, `RiskConfig`, `BacktestConfig`, `LiveConfig`). `CFG` is the default instance; `make_config()` returns an independent copy for experiments:
 
 ```python
 # Data
@@ -228,6 +254,25 @@ kelly_fraction    = 0.50    # half-Kelly
 risk_per_trade    = 0.015   # base notional fraction per pair
 max_loss_per_pair = 0.025   # per-pair MTM loss cap
 max_drawdown      = 0.12    # portfolio hard circuit breaker
+```
+
+---
+
+## Development
+
+```bash
+pytest                      # full suite, ~30 s, no network
+pytest --cov=statarb        # with coverage
+ruff check src tests scripts
+mypy
+```
+
+GitHub Actions runs lint, type checks and the test suite on Python 3.12 and 3.13 for every push and pull request.
+
+`tests/golden/synthetic.json` pins the backtest and walk-forward output on a deterministic synthetic universe, so a refactor that silently changes results fails CI. When a change is meant to move the numbers (a methodology fix, say), regenerate it and commit the diff:
+
+```bash
+python -m tests.golden_runner --update
 ```
 
 ---
