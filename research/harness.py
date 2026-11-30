@@ -41,6 +41,7 @@ import pandas as pd
 from scipy import stats
 
 from universe import ETFS, STOCKS, VOL_ETP, COUNTRY, COMMOD
+CRYPTO = ["BTC", "ETH", "LTC", "XRP", "BCH", "ADA", "DOGE", "XLM", "LINK", "BNB"]
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
@@ -53,6 +54,8 @@ TRADING_DAYS = 252
 
 
 def slippage_bps(t: str) -> float:
+    if t in CRYPTO:
+        return 10.0  # spread + fees on a retail crypto venue (Alpaca charges ~15-25 bps taker)
     if t in VOL_ETP:
         return 10.0
     if t in COUNTRY or t in COMMOD:
@@ -63,6 +66,8 @@ def slippage_bps(t: str) -> float:
 
 
 def borrow_rate(t: str) -> float:
+    if t in CRYPTO:
+        return 0.10
     if t in VOL_ETP:
         return 0.05
     return 0.005 if t in ETFS else 0.01
@@ -110,6 +115,19 @@ def load(tag: str = "search") -> Data:
     if tag == "search":
         _CACHE = d
     return d
+
+
+def load_crypto(tag: str = "search") -> Data:
+    """ETF/stock data plus crypto (Yahoo daily, sampled on NYSE trading dates).
+    Crypto holdout (2024+) is untouched: only crypto_search_* exists during the search."""
+    base = load(tag)
+    fr = {f: pd.read_parquet(DATA / f"crypto_{tag}_{f}.parquet").reindex(base.close.index)
+          for f in ["open", "high", "low", "close", "volume"]}
+    if tag == "search":
+        assert fr["close"].index.max() < HOLDOUT_START
+    j = lambda a, f: pd.concat([getattr(base, a), fr[f]], axis=1)
+    return Data(j("open", "open"), j("high", "high"), j("low", "low"), j("close", "close"),
+                j("volume", "volume"), base.vix, base.vix3m, base.rf)
 
 
 # ---------------------------------------------------------------- backtest
@@ -210,9 +228,10 @@ def check_lookahead(fn, d: Data, params: dict, mode: str) -> None:
 
 # ---------------------------------------------------------------- walk-forward
 def evaluate(fn, grid: list[dict], *, name: str, family: str, agent: str,
-             hypothesis: str, mode: str = "cc", note: str = "") -> dict:
-    """Walk-forward evaluate a strategy over a parameter grid. Logs to ledger."""
-    d = load()
+             hypothesis: str, mode: str = "cc", note: str = "", crypto: bool = False) -> dict:
+    """Walk-forward evaluate a strategy over a parameter grid. Logs to ledger.
+    crypto=True adds the crypto columns (load_crypto)."""
+    d = load_crypto() if crypto else load()
     t0 = time.time()
     check_lookahead(fn, d, grid[0], mode)
     rets = {}
