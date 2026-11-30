@@ -1,0 +1,3 @@
+dashboard_export/
+__pycache__/
+.pytest_cache/
