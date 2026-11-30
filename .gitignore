@@ -29,3 +29,4 @@ research/data/
 research/__pycache__/
 research/**/__pycache__/
 research/predmkt/cache/
+research/intraday/data/

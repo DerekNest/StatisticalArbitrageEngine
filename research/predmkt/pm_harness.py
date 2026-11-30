@@ -117,7 +117,7 @@ def evaluate(markets_df, rule_params):
     return res
 
 
-def walk_forward(markets_df, family, grid, test_years, min_train_n=100):
+def walk_forward(markets_df, family, grid, test_years, min_train_n=30):
     """For each test year Y: pick the grid point with best mean ROI on markets resolved in years < Y
     (requires >= min_train_n trades), then report its results on year Y only."""
     out = {}
