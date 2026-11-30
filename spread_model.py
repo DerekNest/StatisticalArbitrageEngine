@@ -194,6 +194,66 @@ def _kalman_filter_hedge(log_y: pd.Series, log_x: pd.Series) -> pd.Series:
         
     return pd.Series(betas, index=log_y.index)
 
+def fixed_hedge_spread(
+    log_y: pd.Series,
+    log_x: pd.Series,
+    hedge_ratio: float,
+    window: int,
+) -> pd.DataFrame:
+    """
+    Spread and rolling z-score for a FIXED hedge ratio.
+
+    Every rolling statistic only looks backwards, so row t depends only on
+    bars <= t. Used for both the training and the test window so that the
+    statistics we size on are computed exactly like the signals we trade.
+    """
+    spread = log_y - hedge_ratio * log_x
+    mean = spread.rolling(window, min_periods=window // 2).mean()
+    std = spread.rolling(window, min_periods=window // 2).std().replace(0, np.nan)
+    zscore = (spread - mean) / std
+    return pd.DataFrame({
+        "log_y":           log_y,
+        "log_x":           log_x,
+        "hedge_ratio":     hedge_ratio,
+        "spread":          spread,
+        "spread_mean":     mean,
+        "spread_std":      std,
+        "zscore":          zscore,
+        "zscore_smoothed": zscore.ewm(span=3, adjust=False).mean(),
+    })
+
+
+def seeded_forward_spread(
+    history_y: pd.Series,
+    history_x: pd.Series,
+    forward_y: pd.Series,
+    forward_x: pd.Series,
+    hedge_ratio: float,
+    window: int,
+    seed_bars: int,
+) -> Tuple[pd.DataFrame, pd.Series]:
+    """
+    Build the forward-window spread with a fixed hedge ratio, warming the
+    rolling z-score and the regime detector up on the last `seed_bars` of
+    history so day 1 of the forward window already has calibrated stats.
+
+    Returns (forward_spread_df, forward_regimes), both restricted to the
+    forward index. Only past prices are used for the seed, so there is no
+    look-ahead; all rolling windows are causal.
+    """
+    # History may overlap the forward window by a bar (e.g. loc[:date] and
+    # loc[date:] both include `date`); keep only strictly earlier bars.
+    history_y = history_y[history_y.index < forward_y.index[0]]
+    history_x = history_x[history_x.index < forward_x.index[0]]
+    log_y = np.log(pd.concat([history_y.iloc[-seed_bars:], forward_y]))
+    log_x = np.log(pd.concat([history_x.iloc[-seed_bars:], forward_x]))
+    combined = fixed_hedge_spread(log_y, log_x, hedge_ratio, window)
+    regimes = detect_regime(combined)
+    mask = combined.index.isin(forward_y.index)
+    fwd = combined[mask].dropna(subset=["zscore_smoothed"])
+    return fwd, regimes[mask].reindex(fwd.index)
+
+
 # ---------------------------------------------------------------------------
 # OU process parameter estimation
 # ---------------------------------------------------------------------------

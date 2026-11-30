@@ -4,32 +4,14 @@ S&P 500 pairs trading system built in Python. Event-driven backtester with quart
 
 ---
 
-## Results (Out-of-Sample, Walk-Forward Validated)
+## Results
 
-| Metric | Value |
-|--------|-------|
-| Mean OOS Sharpe | 1.499 |
-| Median OOS Sharpe | 1.434 |
-| Mean OOS Return | +4.66% per fold |
-| Mean Max Drawdown | −1.58% |
-| Profitable Folds | 4 / 4 |
-| Total OOS Trades | 43 |
-
-All metrics are computed exclusively on out-of-sample test periods. No in-sample data contaminates the reported performance.
-
-**Per-fold breakdown:**
-
-| Fold | Test Period | Pairs | Trades | Return | Sharpe | Max DD |
-|------|-------------|-------|--------|--------|--------|--------|
-| 1 | 2020 | 19 | 6 | +3.14% | 1.193 | −1.49% |
-| 2 | 2021 | 38 | 22 | +7.58% | 1.240 | −2.72% |
-| 3 | 2022 | 51 | 12 | +5.51% | 1.930 | −1.17% |
-| 4 | 2023 | 25 | 3 | +2.43% | 1.634 | −0.94% |
-
-**Notes on interpretation:**
-- Fold 3 (2022) benefited from insurance sector dynamics during the Fed rate-hike cycle — rising rates benefit insurers' investment portfolios at different speeds depending on asset mix, creating genuine spread opportunities. The 1.930 Sharpe on 12 trades should be treated as potentially regime-specific. The median fold Sharpe (1.434) is a more conservative headline figure.
-- Fold 4 (2023) saw limited signal generation due to compressed spreads in a low-volatility environment. 3 high-quality trades at 1.634 Sharpe reflects appropriate selectivity rather than a system failure.
-- 43 total OOS trades gives a 95% Sharpe confidence interval of approximately ±0.5.
+> **The previously published figures (mean OOS Sharpe 1.499, 4/4 profitable folds, 43 trades) were not out-of-sample.**
+> The old walk-forward sized positions and gated pairs using statistics from the *test-window* trades, the
+> entry/exit/stop thresholds were picked by grid search on the same test folds, the pair blacklist was written
+> with hindsight, and the hedge leg was sized as a share ratio instead of a dollar ratio. All four are fixed
+> (see *Walk-Forward Validation* below). Honest numbers from `python walk_forward.py` will replace this note
+> once the re-run is complete.
 
 ---
 
@@ -94,7 +76,7 @@ For each approved pair (Y, X):
 S_t = log(Y_t) − β · log(X_t)
 ```
 
-The hedge ratio β is estimated via rolling OLS on the lookback window and fixed for the forward trading period — no look-ahead bias. The z-score is computed with a 20-bar rolling mean and standard deviation, seeded with the final 20 bars of the training window so the signal is calibrated from day one of each test period.
+The hedge ratio β is the cointegrating OLS coefficient of log Y on log X over the training window (the same β the screener tests), held fixed for the forward trading period. Because β is fitted on log prices it relates *returns*, so each $1 of Y is hedged with $β of X: `shares_x = β · notional_y / price_x`. The z-score is computed with a 20-bar rolling mean and standard deviation, seeded with the final 20 bars of the training window so the signal is calibrated from day one of each test period.
 
 Regime detection classifies each bar as normal, volatile, trending, or breakdown based on rolling spread volatility ratio, slope, and cross-asset correlation. Positions are halved in volatile regimes and suspended in breakdown regimes.
 
@@ -128,7 +110,7 @@ Three independent circuit breakers:
 - **Drawdown soft limit** — scales new position sizes linearly from 100% to 0% as drawdown moves from 6% to 12%.
 - **Drawdown hard limit** — suspends all trading at 12% drawdown; resumes when drawdown recovers below 3%.
 
-Three pairs permanently blacklisted: O/AVB (COVID artifact), EQR/ESS (Sun Belt vs coastal divergence post-2021), C/PNC (global vs regional bank rate sensitivity mismatch).
+Three pairs are blacklisted in live trading and the in-sample backtest (ignored by walk-forward, since the list was written with hindsight): O/AVB (COVID artifact), EQR/ESS (Sun Belt vs coastal divergence post-2021), C/PNC (global vs regional bank rate sensitivity mismatch).
 
 ### Walk-Forward Validation
 
@@ -139,13 +121,11 @@ Three pairs permanently blacklisted: O/AVB (COVID artifact), EQR/ESS (Sun Belt v
                                                     |── Train (2yr) ──|── Test (1yr) ──|
 ```
 
-Four non-overlapping folds over 2018–2024. Train periods are used only for pair screening and hedge ratio estimation — never for evaluation.
+Four non-overlapping folds over 2018–2024. Everything the test year uses is fitted on its train window alone: pair selection, β, entry/exit/stop thresholds, Kelly sizing statistics, the ADF/half-life quality gate and the minimum holding period. Thresholds are tuned by **nested** walk-forward: inside each train window, pairs are fitted on the first two-thirds and each threshold combination is scored on the last third; the winner is then applied to the test year. The hindsight pair blacklist is ignored unless `--keep-blacklist` is passed. `tests/test_no_lookahead.py` checks that replacing every test-window price leaves the fitted fold model unchanged.
 
 ### Parameter Optimisation
 
-Signal parameters selected via grid search over 48 valid combinations, evaluated exclusively on OOS Sharpe. The objective penalises fold-to-fold inconsistency (0.5 × std of fold Sharpes), excessive drawdown (0.1 × excess above 15%), and sparse signals (flat 0.20 penalty for < 5 trades per fold).
-
-Final parameters: `entry_z = 2.2`, `exit_z = 0.5`, `stop_z = 3.2`.
+Thresholds are chosen inside each training window by `walk_forward.py` (see above). `param_optimizer.py` still exists as a sensitivity study, but it scores combinations on the test folds, so its winner is in-sample and must not be reported as OOS.
 
 ---
 
@@ -190,7 +170,8 @@ python pair_screener.py    # find cointegrated pairs
 python spread_model.py     # build spreads and z-scores
 python signal_generator.py # generate entry/exit signals
 python backtester.py       # event-driven IS backtest
-python walk_forward.py     # OOS walk-forward validation
+python walk_forward.py     # nested OOS walk-forward validation
+python -m pytest tests     # look-ahead regression tests
 python dashboard.py        # interactive HTML dashboard
 ```
 
@@ -240,14 +221,14 @@ max_drawdown      = 0.12    # portfolio hard circuit breaker
 
 **Z-score seeding** — seeding the rolling z-score with the final 20 bars of the train window eliminates warmup burn at the start of each test period and increases OOS trade count by approximately 30%.
 
-**OOS Sharpe as the optimisation target** — the grid search evaluates each parameter combination exclusively on out-of-sample test periods. Using IS Sharpe as the target would be a form of data snooping that inflates apparent performance without improving real-world results.
+**Nested tuning instead of OOS-Sharpe optimisation** — picking parameters by their Sharpe on the test folds turns the test folds into training data. Tuning is done inside each training window instead, so the test year is touched exactly once.
 
 ---
 
 ## Limitations
 
-- **Sample size** — 43 OOS trades gives a 95% Sharpe confidence interval of approximately ±0.5. The true out-of-sample Sharpe is likely in the range 1.0–2.0.
-- **Fold 3 regime dependence** — the 2022 insurance sector outperformance may not repeat in a stable rate environment. The median Sharpe (1.434) is the more conservative headline figure.
+- **Sample size** — four one-year folds with a few dozen trades cannot pin down a Sharpe ratio; a ±0.5 band or wider is typical at this size.
+- **Universe hindsight** — the sector list was refined after seeing results (e.g. Materials dropped for producing no pairs), and tickers are today's S&P 500 members. Both make the backtest look better than a strategy designed in 2018 would have.
 - **Fold 4 signal scarcity** — 2023's low-dispersion environment limited the strategy to 3 trades. This reflects genuine market conditions but reduces statistical confidence in fold 4's metrics.
 - **Data source** — daily adjusted close prices from yfinance. Survivorship bias is partially mitigated by using a fixed universe defined at project start.
 - **Transaction costs** — slippage modelled as 0.05% flat. Real market impact for larger positions is size-dependent.

@@ -280,7 +280,9 @@ def compute_position_size(
         return 0.0, 0.0
 
     shares_y = notional_y / price_y
-    shares_x = shares_y * hedge_ratio * price_x / price_x
+    # beta is fitted on log prices, so it is a DOLLAR ratio: $1 of Y is
+    # hedged with $beta of X (see backtester.hedge_leg_shares).
+    shares_x = hedge_ratio * notional_y / price_x
     return round(shares_y, 2), round(shares_x, 2)
 
 

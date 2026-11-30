@@ -82,6 +82,32 @@ SCREEN_LOOKBACK_BARS = 504
 
 
 # ---------------------------------------------------------------------------
+# Hedge-leg sizing
+# ---------------------------------------------------------------------------
+
+def hedge_leg_shares(
+    notional_y: float,
+    price_y:    float,
+    price_x:    float,
+    hedge_ratio: float,
+) -> Tuple[float, float]:
+    """
+    Convert a Y-leg notional into (shares_y, shares_x).
+
+    The hedge ratio is fitted on LOG prices:  log Y = a + beta * log X.
+    Differentiating, dY/Y = beta * dX/X, so beta relates RETURNS, not share
+    counts: hedging $N of Y needs $(beta * N) of X. In shares that is
+        shares_x = beta * notional_y / price_x
+    The old code used shares_x = beta * shares_y, which is only right when
+    price_x == price_y and otherwise leaves the book with a net directional
+    exposure proportional to (price_x / price_y - 1).
+    """
+    shares_y = notional_y / price_y
+    shares_x = hedge_ratio * notional_y / price_x
+    return shares_y, shares_x
+
+
+# ---------------------------------------------------------------------------
 # Trade record
 # ---------------------------------------------------------------------------
 
@@ -200,9 +226,9 @@ class PairsBacktester:
         Pattern mirrors walk_forward.run_fold() exactly:
 
           Step 1  Screen pairs on prices[:rescreen_date] (lookback window)
-          Step 2  Fix hedge ratio β = last value from lookback OLS
+          Step 2  Fix hedge ratio β = cointegrating OLS beta on the lookback
           Step 3  Build spread + z-score on prices[rescreen_date:]
-                  using that fixed β  (rolling mean/std — no look-ahead)
+                  using that fixed β, seeded with lookback bars (causal)
           Step 4  Generate signals on prices[rescreen_date:]
           Step 5  Register signals in self.signal_data — main loop can trade them
 
@@ -211,9 +237,11 @@ class PairsBacktester:
         """
         from data_pipeline import build_sector_universe
         from pair_screener import screen_all_sectors
-        from spread_model import compute_spread, detect_regime, fit_ou_process
+        from spread_model import (
+            detect_regime, fit_ou_process, fixed_hedge_spread, seeded_forward_spread,
+        )
         from signal_generator import (
-            generate_signals, extract_trades,
+            generate_signals, extract_trades, estimate_min_hold,
             signal_stats as sig_stats_fn,
         )
         from statsmodels.tsa.stattools import adfuller
@@ -262,64 +290,39 @@ class PairsBacktester:
             if ty not in self.prices.columns or tx not in self.prices.columns:
                 continue
 
-            # ── Step 2: Hedge ratio fixed at end of lookback window ──────
-            lookback_spread_df = compute_spread(
-                lookback_prices[ty], lookback_prices[tx],
-                window=CFG.signal.zscore_window,
-                hedge_method=CFG.signal.hedge_method,
-            )
-            if lookback_spread_df.empty or lookback_spread_df["hedge_ratio"].isna().all():
+            # ── Step 2: Hedge ratio = cointegrating OLS beta on the lookback
+            # window (the same beta the screener tested), held fixed forward.
+            # Previously this was the last value of a 20-bar rolling OLS,
+            # which is far noisier than the relationship that was screened.
+            fixed_hedge = float(row["hedge_ratio"])
+            w = CFG.signal.zscore_window
+            lookback_spread_df = fixed_hedge_spread(
+                np.log(lookback_prices[ty]), np.log(lookback_prices[tx]),
+                fixed_hedge, w,
+            ).dropna(subset=["zscore_smoothed"])
+            if len(lookback_spread_df) < 60:
                 continue
-
-            fixed_hedge = float(
-                lookback_spread_df["hedge_ratio"].dropna().iloc[-1]
-            )
+            lookback_regimes = detect_regime(lookback_spread_df)
+            min_hold = estimate_min_hold(lookback_spread_df["zscore"])
 
             # ── Step 3: Build spread + z-score on forward window ─────────
-            # Using fixed_hedge throughout — no peeking at future prices
-            # to re-estimate β.
-            fwd_log_y  = np.log(forward_prices[ty])
-            fwd_log_x  = np.log(forward_prices[tx])
-            fwd_spread = fwd_log_y - fixed_hedge * fwd_log_x
-
-            w           = CFG.signal.zscore_window
-            spread_mean = fwd_spread.rolling(w, min_periods=w // 2).mean()
-            spread_std  = (
-                fwd_spread.rolling(w, min_periods=w // 2)
-                .std()
-                .replace(0, np.nan)
+            # Seeded with lookback bars so rolling stats are warm on day 1.
+            fwd_spread_df, fwd_regimes = seeded_forward_spread(
+                lookback_prices[ty], lookback_prices[tx],
+                forward_prices[ty], forward_prices[tx],
+                fixed_hedge, w, seed_bars=min(len(lookback_prices), 126),
             )
-            zscore    = (fwd_spread - spread_mean) / spread_std
-            zscore_sm = zscore.ewm(span=3, adjust=False).mean()
-
-            fwd_spread_df = pd.DataFrame({
-                "log_y":           fwd_log_y,
-                "log_x":           fwd_log_x,
-                "hedge_ratio":     fixed_hedge,
-                "spread":          fwd_spread,
-                "spread_mean":     spread_mean,
-                "spread_std":      spread_std,
-                "zscore":          zscore,
-                "zscore_smoothed": zscore_sm,
-            }).dropna(subset=["zscore_smoothed"])
-
-            # Need at least 60 bars so the rolling(60).std() inside
-            # generate_signals() returns a non-NaN mean for min_hold.
-            if len(fwd_spread_df) < 60:
+            if len(fwd_spread_df) < 20:
                 continue
 
             # ── Step 4: Generate signals on forward window ────────────────
-            regimes = detect_regime(fwd_spread_df)
-            sig_df  = generate_signals(fwd_spread_df, CFG.signal, regimes)
+            sig_df = generate_signals(
+                fwd_spread_df, CFG.signal, fwd_regimes, min_hold=min_hold
+            )
 
-            # Signal stats (Kelly sizing uses win_rate / avg_win / avg_loss
-            # from the lookback window, not the forward window — no look-ahead)
+            # Signal stats for Kelly sizing come from the LOOKBACK window only.
             lookback_sig_df = generate_signals(
-                lookback_spread_df.dropna(subset=["zscore_smoothed"]),
-                CFG.signal,
-                detect_regime(
-                    lookback_spread_df.dropna(subset=["zscore_smoothed"])
-                ),
+                lookback_spread_df, CFG.signal, lookback_regimes, min_hold=min_hold
             )
             lookback_trades = extract_trades(
                 lookback_sig_df, pair_name,
@@ -397,14 +400,13 @@ class PairsBacktester:
             return 0.0, 0.0, 0.0
 
         notional_y  = self.equity * f * scale * self.cfg.risk_per_trade / 0.02
-        notional_y  = min(notional_y, self.equity * 0.25)   # hard cap: max 15% per leg
-        shares_y    = notional_y / price_y
-        hedge_ratio = float(signal_row["hedge_ratio"])
-        shares_x    = (shares_y * hedge_ratio * price_x) / price_x
-
+        notional_y  = min(notional_y, self.equity * 0.25)   # hard cap: max 25% per leg
         if notional_y < 500:
             return 0.0, 0.0, 0.0
 
+        shares_y, shares_x = hedge_leg_shares(
+            notional_y, price_y, price_x, float(signal_row["hedge_ratio"])
+        )
         return shares_y, shares_x, notional_y
 
     # ------------------------------------------------------------------
