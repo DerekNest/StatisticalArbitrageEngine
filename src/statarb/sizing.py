@@ -1,5 +1,6 @@
 """
-risk_manager.py — Position sizing and portfolio risk controls.
+Position sizing and portfolio risk controls — shared by the backtester,
+walk-forward validation and the live trader.
 
 CONCEPT: Kelly Criterion
   The Kelly formula tells you the optimal fraction of capital to bet
@@ -32,13 +33,16 @@ CONCEPT: Drawdown control
   This is called a "circuit breaker" — essential for real capital.
 """
 
+from __future__ import annotations
+
 import logging
-from typing import Dict, Optional, Tuple
+import math
+from collections.abc import Mapping
+from typing import Any
 
 import numpy as np
-import pandas as pd
 
-from config import CFG, RiskConfig
+from .config import RiskConfig
 
 log = logging.getLogger(__name__)
 
@@ -134,9 +138,14 @@ class DrawdownMonitor:
     def __init__(self, soft_limit: float = 0.10, hard_limit: float = 0.20):
         self.soft_limit = soft_limit
         self.hard_limit = hard_limit
-        self.peak_equity = None
+        self.peak_equity: float | None = None
         self.current_dd  = 0.0
         self.halted      = False
+
+    @classmethod
+    def from_risk_config(cls, cfg: RiskConfig) -> DrawdownMonitor:
+        """Soft limit at half the max drawdown, hard limit at the max drawdown."""
+        return cls(soft_limit=cfg.max_drawdown * 0.5, hard_limit=cfg.max_drawdown)
 
     def update(self, equity: float) -> float:
         """
@@ -169,7 +178,8 @@ class DrawdownMonitor:
 
     @property
     def summary(self) -> str:
-        return f"DD={self.current_dd:.1%} | Peak=${self.peak_equity:,.0f} | Halted={self.halted}"
+        peak = self.peak_equity or 0.0
+        return f"DD={self.current_dd:.1%} | Peak=${peak:,.0f} | Halted={self.halted}"
 
 
 # ---------------------------------------------------------------------------
@@ -177,11 +187,11 @@ class DrawdownMonitor:
 # ---------------------------------------------------------------------------
 
 def passes_quality_gate(
-    pair_stats: dict,
+    pair_stats: Mapping[str, Any],
     min_trades: int = 5,
     min_adf_pvalue_threshold: float = 0.05,
     adf_pvalue: float = 1.0,
-) -> Tuple[bool, str]:
+) -> tuple[bool, str]:
     """
     Hard filters applied before allocating capital to a pair.
 
@@ -206,49 +216,89 @@ def passes_quality_gate(
 
 
 # ---------------------------------------------------------------------------
-# Portfolio-level risk summary
+# Pair position sizing — the ONE sizing path for backtest, walk-forward and live
 # ---------------------------------------------------------------------------
 
-def portfolio_risk_report(equity_curve: pd.Series) -> dict:
+def kelly_from_stats(pair_stats: Mapping[str, Any], kelly_fraction: float) -> float:
     """
-    Compute standard performance and risk metrics from an equity curve.
+    Fractional Kelly from a pair's signal statistics (see signals.signal_stats).
 
-    Metrics:
-      Sharpe ratio    : annualised return / annualised vol (risk-free = 0)
-      Sortino ratio   : annualised return / downside deviation
-      Calmar ratio    : annualised return / max drawdown
-      Max drawdown    : largest peak-to-trough decline
-      Win rate        : % of days with positive P&L
+    win_rate is stored in percent. A pair with no losing trades has
+    avg_loss = NaN or 0; we then assume losses are half the size of wins
+    so Kelly stays finite.
     """
-    returns = equity_curve.pct_change().dropna()
-    n_years = len(returns) / 252
+    win_rate = float(pair_stats["win_rate"]) / 100.0
+    avg_win  = float(pair_stats["avg_win"])
+    raw_loss = float(pair_stats["avg_loss"])
 
-    total_return   = (equity_curve.iloc[-1] / equity_curve.iloc[0]) - 1
-    ann_return     = (1 + total_return) ** (1 / n_years) - 1
-    ann_vol        = returns.std() * np.sqrt(252)
-    sharpe         = ann_return / ann_vol if ann_vol > 0 else 0
+    if math.isnan(raw_loss) or raw_loss == 0.0:
+        avg_loss = -abs(avg_win) * 0.5
+    else:
+        avg_loss = raw_loss
 
-    # Sortino: only penalise downside volatility
-    downside_ret   = returns[returns < 0]
-    sortino_denom  = downside_ret.std() * np.sqrt(252) if len(downside_ret) > 0 else 1e-9
-    sortino        = ann_return / sortino_denom
+    return kelly_size(win_rate, avg_win, avg_loss, kelly_fraction)
 
-    # Max drawdown
-    rolling_max    = equity_curve.cummax()
-    drawdown       = (equity_curve - rolling_max) / rolling_max
-    max_dd         = float(drawdown.min())
 
-    calmar         = ann_return / abs(max_dd) if max_dd != 0 else 0
-    win_days       = (returns > 0).mean()
+def target_notional(
+    equity: float,
+    kelly_f: float,
+    scale: float,
+    cfg: RiskConfig,
+    max_pair_notional_frac: float | None = None,
+) -> float:
+    """
+    Dollar notional for the Y leg of a new pair trade.
 
-    return {
-        "total_return_pct":   round(total_return * 100, 2),
-        "ann_return_pct":     round(ann_return * 100, 2),
-        "ann_vol_pct":        round(ann_vol * 100, 2),
-        "sharpe_ratio":       round(sharpe, 3),
-        "sortino_ratio":      round(sortino, 3),
-        "calmar_ratio":       round(calmar, 3),
-        "max_drawdown_pct":   round(max_dd * 100, 2),
-        "win_days_pct":       round(win_days * 100, 1),
-        "n_trading_days":     len(returns),
-    }
+        notional_y = equity * kelly_f * scale * risk_per_trade / sizing_reference_risk
+
+    capped at ``max_pair_notional_frac * equity``. Returns 0.0 when Kelly is
+    non-positive or the result is below ``cfg.min_pair_notional``.
+    """
+    if kelly_f <= 0:
+        return 0.0
+    cap_frac = cfg.max_pair_notional_frac if max_pair_notional_frac is None \
+        else max_pair_notional_frac
+    notional_y = equity * kelly_f * scale * cfg.risk_per_trade / cfg.sizing_reference_risk
+    notional_y = min(notional_y, equity * cap_frac)
+    if notional_y < cfg.min_pair_notional:
+        return 0.0
+    return notional_y
+
+
+def size_pair_legs(
+    notional_y: float,
+    price_y: float,
+    price_x: float,
+    hedge_ratio: float,
+) -> tuple[float, float]:
+    """
+    Unsigned share quantities (shares_y, shares_x) for a pair trade.
+
+    The hedge ratio is fitted on LOG prices:  log Y = a + β · log X.
+    Differentiating, dY/Y = β · dX/X, so β relates RETURNS, not share
+    counts: hedging $N of Y needs $(β · N) of X. In shares that is
+
+        shares_x = β · notional_y / price_x
+
+    (The engine previously used shares_x = β · shares_y, which is only right
+    when price_x == price_y and otherwise leaves a net directional exposure.)
+    """
+    if notional_y <= 0 or price_y <= 0 or price_x <= 0:
+        return 0.0, 0.0
+    shares_y = notional_y / price_y
+    shares_x = hedge_ratio * notional_y / price_x
+    return shares_y, shares_x
+
+
+# Name used by the look-ahead fix; kept as an alias.
+hedge_leg_shares = size_pair_legs
+
+
+def pair_loss_breached(
+    realised_pnl: float,
+    unrealised_pnl: float,
+    capital: float,
+    max_loss_frac: float,
+) -> bool:
+    """Per-pair circuit breaker on realised + unrealised P&L."""
+    return (realised_pnl + unrealised_pnl) < -(capital * max_loss_frac)

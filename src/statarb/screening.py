@@ -1,5 +1,5 @@
 """
-pair_screener.py — Find cointegrated pairs in each sector.
+Find cointegrated pairs in each sector.
 
 CONCEPT: What is cointegration?
   Two stocks can be individually non-stationary (prices wander randomly,
@@ -48,22 +48,22 @@ CONCEPT: Chow structural break test
   This F-statistic follows F(k, n-2k) under the null of no break.
 """
 
+from __future__ import annotations
+
 import itertools
 import logging
-import warnings
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy import stats
+from scipy.stats import f as f_dist
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools import add_constant
 from statsmodels.tsa.stattools import adfuller, coint
 
-from config import CFG, ScreenConfig
+from .config import CFG, Config, ScreenConfig
 
-warnings.filterwarnings("ignore")
 log = logging.getLogger(__name__)
 
 
@@ -87,7 +87,7 @@ class PairResult:
     hurst_exp:      float     # Hurst exponent (< 0.5 = mean-reverting)
     score:          float     # composite ranking score (higher = better)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return (
             f"{self.ticker_y}/{self.ticker_x} | "
             f"p={self.coint_pvalue:.3f} | "
@@ -101,7 +101,7 @@ class PairResult:
 # Individual statistical tests
 # ---------------------------------------------------------------------------
 
-def estimate_hedge_ratio(price_y: pd.Series, price_x: pd.Series) -> Tuple[float, pd.Series]:
+def estimate_hedge_ratio(price_y: pd.Series, price_x: pd.Series) -> tuple[float, pd.Series]:
     """
     OLS regression of log(Y) on log(X) to get hedge ratio β.
 
@@ -155,8 +155,8 @@ def hurst_exponent(series: pd.Series, max_lag: int = 100) -> float:
     """
     series = series.dropna()
     # Extract underlying numpy array to prevent Pandas index-alignment issues during subtraction
-    vals = series.values  
-    
+    vals = series.to_numpy()
+
     lags = range(2, min(max_lag, len(vals) // 2))
     tau = []
     reg = []
@@ -169,16 +169,15 @@ def hurst_exponent(series: pd.Series, max_lag: int = 100) -> float:
     log_lags = np.log(tau)
     log_reg = np.log(reg)
     poly = np.polyfit(log_lags, log_reg, 1)
-    
-    return float(poly[0])
 
+    return float(poly[0])
 
 
 def chow_structural_break_test(
     spread: pd.Series,
     split_ratio: float = 0.5,
     significance: float = 0.001,
-) -> Tuple[bool, float]:
+) -> tuple[bool, float]:
     """
     Chow test for structural break in the OU mean-reversion dynamics.
 
@@ -213,7 +212,7 @@ def chow_structural_break_test(
     y_full = delta_s.values
     k = X_full.shape[1]  # 2 parameters
 
-    def _rss(y, X):
+    def _rss(y: np.ndarray, X: np.ndarray) -> float:
         b, _, _, _ = np.linalg.lstsq(X, y, rcond=None)
         return float(np.sum((y - X @ b) ** 2))
 
@@ -234,7 +233,6 @@ def chow_structural_break_test(
         return False, 1.0
 
     f_stat  = numerator / denominator
-    from scipy.stats import f as f_dist
     p_value = float(1 - f_dist.cdf(f_stat, dfn=k, dfd=n_obs - 2 * k))
 
     return p_value < significance, p_value
@@ -277,9 +275,9 @@ def score_pair(result: PairResult) -> float:
 def screen_pairs(
     prices: pd.DataFrame,
     sector: str,
-    cfg: ScreenConfig = None,
-    lookback_days: Optional[int] = None,
-) -> List[PairResult]:
+    cfg: ScreenConfig | None = None,
+    lookback_days: int | None = None,
+) -> list[PairResult]:
     """
     Test all pairs in a sector and return those passing all filters.
 
@@ -331,9 +329,9 @@ def screen_pairs(
 
     # Pre-compute log returns for correlation screening (use coint window)
     log_returns = np.log(coint_prices / coint_prices.shift(1)).dropna()
-    results = []
+    results: list[PairResult] = []
     _f = {"short": 0, "corr": 0, "coint": 0, "adf": 0, "hl": 0, "chow": 0, "ok": 0}
-    _coint_pvals = []   # collect all p-values to see distribution
+    _coint_pvals: list[tuple[float, str, str]] = []   # collect all p-values to see distribution
 
     for ticker_y, ticker_x in candidates:
         try:
@@ -344,7 +342,8 @@ def screen_pairs(
             # Align both series to the same dates
             series_y, series_x = series_y.align(series_x, join="inner")
             if len(series_y) < 126:   # need at least 6 months for coint test
-                _f["short"] += 1; continue
+                _f["short"] += 1
+                continue
 
             # --- STEP 1: Quick correlation pre-filter ---
             ret_y = log_returns[ticker_y].dropna()
@@ -353,11 +352,12 @@ def screen_pairs(
             correlation = float(ret_y.corr(ret_x))
 
             if abs(correlation) < cfg.min_correlation:
-                _f["corr"] += 1; continue
+                _f["corr"] += 1
+                continue
 
             # --- STEP 2: Engle-Granger cointegration test ---
             # statsmodels coint() handles the OLS + ADF internally
-            coint_stat, coint_pvalue, _ = coint(
+            _, coint_pvalue, _ = coint(
                 np.log(series_y),
                 np.log(series_x),
                 trend="c",
@@ -365,22 +365,25 @@ def screen_pairs(
 
             _coint_pvals.append((coint_pvalue, ticker_y, ticker_x))
             if coint_pvalue > cfg.coint_pvalue_threshold:
-                _f["coint"] += 1; continue
+                _f["coint"] += 1
+                continue
 
             # --- STEP 3: Estimate hedge ratio and spread ---
             hedge_ratio, spread = estimate_hedge_ratio(series_y, series_x)
 
             # --- STEP 4: ADF test on the spread directly ---
-            adf_stat, adf_pvalue, *_ = adfuller(spread, maxlag=1, autolag=None)
+            _, adf_pvalue, *_ = adfuller(spread, maxlag=1, autolag=None)
 
             if adf_pvalue > cfg.adf_pvalue_threshold:
-                _f["adf"] += 1; continue
+                _f["adf"] += 1
+                continue
 
             # --- STEP 5: Half-life ---
             half_life = estimate_half_life(spread)
 
             if not (cfg.min_half_life <= half_life <= cfg.max_half_life):
-                _f["hl"] += 1; continue
+                _f["hl"] += 1
+                continue
 
             # --- STEP 6: Hurst exponent ---
             hurst = hurst_exponent(spread)
@@ -438,16 +441,20 @@ def screen_pairs(
     results.sort(key=lambda r: r.score, reverse=True)
     top_coint = sorted(_coint_pvals)[:8]
     top_str = "  ".join(f"{y}/{x}={p:.3f}" for p, y, x in top_coint)
-    log.info(f"  [{sector}] {len(results)} pairs passed | filters: short={_f['short']} corr={_f['corr']} coint={_f['coint']} adf={_f['adf']} hl={_f['hl']} chow={_f['chow']} error={_f.get('error',0)}")
+    log.info(
+        f"  [{sector}] {len(results)} pairs passed | filters: short={_f['short']} "
+        f"corr={_f['corr']} coint={_f['coint']} adf={_f['adf']} hl={_f['hl']} "
+        f"chow={_f['chow']} error={_f.get('error', 0)}"
+    )
     log.info(f"  [{sector}] Best coint p-values: {top_str}")
     return results
 
 
 def screen_all_sectors(
-    sector_universe: Dict[str, pd.DataFrame],
-    cfg: ScreenConfig = None,
+    sector_universe: dict[str, pd.DataFrame],
+    cfg: ScreenConfig | None = None,
     top_n_per_sector: int = 5,
-    lookback_days: Optional[int] = None,
+    lookback_days: int | None = None,
 ) -> pd.DataFrame:
     """
     Run pair screening across all sectors and return a ranked DataFrame.
@@ -458,7 +465,7 @@ def screen_all_sectors(
     The Chow test always uses full history regardless of this parameter.
     """
     cfg = cfg or CFG.screen
-    all_results = []
+    all_results: list[PairResult] = []
 
     for sector, prices in sector_universe.items():
         log.info(f"\nScreening sector: {sector.upper()}")
@@ -491,25 +498,20 @@ def screen_all_sectors(
 
 
 # ---------------------------------------------------------------------------
-# Main entry point
+# CLI stage
 # ---------------------------------------------------------------------------
 
-if __name__ == "__main__":
-    import os
-    from data_pipeline import download_prices, validate_and_clean, build_sector_universe
+def main(cfg: Config | None = None) -> None:
+    from .data import build_sector_universe, load_clean_prices
 
-    cfg = CFG
-    os.makedirs("data", exist_ok=True)
-    os.makedirs("results", exist_ok=True)
+    cfg = cfg or CFG
+    Path("results").mkdir(exist_ok=True)
 
     print("\n" + "="*60)
     print("  SPRINT 1 — PAIR SCREENER")
     print("="*60)
 
-    # Load data
-    all_tickers = [t for tickers in cfg.sectors.values() for t in tickers]
-    raw_prices = download_prices(all_tickers, cfg.data.start_date, cfg.data.end_date)
-    prices, _ = validate_and_clean(raw_prices, cfg.data.min_history)
+    prices = load_clean_prices(cfg)
     universe = build_sector_universe(prices, cfg.sectors)
 
     # Screen
@@ -536,7 +538,10 @@ if __name__ == "__main__":
         pd.set_option("display.width", 120)
         print(ranked_pairs.to_string(index=True))
 
-        # Save for Sprint 2
         ranked_pairs.to_csv("results/ranked_pairs.csv", index=False)
-        print(f"\n✓ Saved to results/ranked_pairs.csv")
-        print(f"  Next step: run spread_model.py (Sprint 2)")
+        print("\n✓ Saved to results/ranked_pairs.csv")
+        print("  Next step: statarb signals")
+
+
+if __name__ == "__main__":
+    main()

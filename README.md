@@ -1,53 +1,68 @@
 # Statistical Arbitrage Engine
 
-S&P 500 pairs trading system built in Python. Event-driven backtester with quarterly re-screening, walk-forward validated out-of-sample performance.
+S&P 500 pairs trading system built in Python. Event-driven backtester with quarterly re-screening and nested walk-forward out-of-sample validation (which currently shows no edge, see Results).
+
+[![CI](https://github.com/DerekNest/StatisticalArbitrageEngine/actions/workflows/ci.yml/badge.svg)](https://github.com/DerekNest/StatisticalArbitrageEngine/actions/workflows/ci.yml)
 
 ---
 
-## Results (Out-of-Sample, Walk-Forward Validated)
+## Results
 
-| Metric | Value |
-|--------|-------|
-| Mean OOS Sharpe | 1.499 |
-| Median OOS Sharpe | 1.434 |
-| Mean OOS Return | +4.66% per fold |
-| Mean Max Drawdown | −1.58% |
-| Profitable Folds | 4 / 4 |
-| Total OOS Trades | 43 |
+**Honest out-of-sample walk-forward (nested tuning, no look-ahead), run 2026-11-30 on Yahoo Finance daily prices 2018-01-01 to 2025-01-01:**
 
-All metrics are computed exclusively on out-of-sample test periods. No in-sample data contaminates the reported performance.
+| Fold | Test year | Thresholds (entry / exit / stop z) | Pairs | Trades | Return | Sharpe | Max DD |
+|------|-----------|------------------------------------|-------|--------|--------|--------|--------|
+| 1 | 2020 | 2.4 / 0.7 / 3.2 | 17 | 11 | +2.51% | 0.48 | -5.43% |
+| 2 | 2021 | 2.0 / 0.0 / 2.8 | 34 | 65 | +3.03% | 0.40 | -8.60% |
+| 3 | 2022 | 2.0 / 0.0 / 3.2 | 49 | 41 | -2.36% | -0.34 | -9.91% |
+| 4 | 2023 | 2.4 / 0.3 / 3.2 | 23 | 14 | -6.52% | -1.54 | -8.03% |
 
-**Per-fold breakdown:**
+| Aggregate | Value |
+|-----------|-------|
+| Profitable folds | 2 of 4 |
+| Mean / median fold Sharpe | -0.25 / 0.03 |
+| Stitched OOS Sharpe (2020–2023) | -0.15 |
+| Stitched OOS total return | -3.6% |
+| Stitched OOS max drawdown | -15.1% |
+| OOS trades | 131 |
 
-| Fold | Test Period | Pairs | Trades | Return | Sharpe | Max DD |
-|------|-------------|-------|--------|--------|--------|--------|
-| 1 | 2020 | 19 | 6 | +3.14% | 1.193 | −1.49% |
-| 2 | 2021 | 38 | 22 | +7.58% | 1.240 | −2.72% |
-| 3 | 2022 | 51 | 12 | +5.51% | 1.930 | −1.17% |
-| 4 | 2023 | 25 | 3 | +2.43% | 1.634 | −0.94% |
+**Verdict: no demonstrated edge.** The strategy made a little money in 2020–2021 and lost it in 2022–2023; over four out-of-sample years it is slightly negative.
+Costs modelled are 5 bp slippage and zero commission (`RiskConfig` in `src/statarb/config.py`), with no borrow cost for shorts, so these numbers are if anything optimistic.
+The universe is also a hand-picked list of today's S&P 500 names, which adds some survivorship bias in the strategy's favour.
 
-**Notes on interpretation:**
-- Fold 3 (2022) benefited from insurance sector dynamics during the Fed rate-hike cycle — rising rates benefit insurers' investment portfolios at different speeds depending on asset mix, creating genuine spread opportunities. The 1.930 Sharpe on 12 trades should be treated as potentially regime-specific. The median fold Sharpe (1.434) is a more conservative headline figure.
-- Fold 4 (2023) saw limited signal generation due to compressed spreads in a low-volatility environment. 3 high-quality trades at 1.634 Sharpe reflects appropriate selectivity rather than a system failure.
-- 43 total OOS trades gives a 95% Sharpe confidence interval of approximately ±0.5.
+The previously published figures (mean OOS Sharpe 1.499, 4/4 profitable folds, 43 trades) were **not** out-of-sample:
+the old walk-forward sized positions and gated pairs using statistics from the *test-window* trades, the entry/exit/stop
+thresholds were picked by grid search on the same test folds, the pair blacklist was written with hindsight, and the
+hedge leg was sized as a share ratio instead of a dollar ratio. All four are fixed (see *Walk-Forward Validation* below).
+Reproduce with `statarb walk-forward`; per-fold output is written to `results/wf_fold_summary.csv`.
 
 ---
 
 ## Architecture
 
+One installable package, `statarb`, under `src/`:
+
 ```
-pair_screener.py     — Cointegration screening with structural break detection
-spread_model.py      — Rolling hedge ratio, z-score, OU process fitting, regime detection
-signal_generator.py  — Entry/exit signal generation from z-score crossings
-backtester.py        — Event-driven simulation with quarterly re-screening
-risk_manager.py      — Kelly sizing, drawdown monitor, MTM circuit breakers
-walk_forward.py      — Rolling train/test validation across non-overlapping folds
-param_optimizer.py   — Grid search over signal parameters, evaluated on OOS Sharpe
-dashboard.py         — Interactive Plotly HTML dashboard
-config.py            — Central parameter store
-data_pipeline.py     — yfinance download, caching, validation
-live_trader.py       — End-of-day live execution via Alpaca Markets
+src/statarb/
+  config.py        Central parameter store (CFG, make_config)
+  data.py          yfinance download, parquet caching, validation
+  screening.py     Cointegration screening with structural break detection
+  spread.py        Fixed-β spread / seeded z-score, rolling and Kalman hedges, OU fit, regimes
+  signals.py       Entry/exit state machine from z-score crossings
+  sizing.py        Kelly sizing, costs, drawdown monitor, per-pair loss cap
+  strategy.py      Shared pair model: fit on a lookback window, apply to the forward window
+  backtest.py      Event-driven simulation with quarterly re-screening
+  walk_forward.py  Nested walk-forward: thresholds tuned inside each train window
+  optimizer.py     Threshold sensitivity grid (scores on test folds — not OOS)
+  metrics.py       Sharpe, Sortino, Calmar, drawdown from an equity curve
+  report.py        Interactive Plotly HTML dashboard
+  live/            End-of-day execution via Alpaca (trader.py, alpaca.py)
+  cli.py           `statarb <command>` entry point
+tests/             pytest suite (synthetic data, no network)
+scripts/           paper_smoke_test.py — manual check against an Alpaca paper account
 ```
+
+**One code path for research and trading.** The backtester's quarterly rescreen, every walk-forward fold and the live trader all fit pairs through `strategy.fit_pair_model` and build signals through `strategy.forward_signals` (β, minimum hold and thresholds fixed from the lookback window), and all size positions through `sizing.target_notional` / `sizing.size_pair_legs`. A change to the spread, signal or sizing logic therefore applies to all three at once.
 
 ---
 
@@ -55,7 +70,7 @@ live_trader.py       — End-of-day live execution via Alpaca Markets
 
 ### Universe
 
-118 S&P 500 stocks screened sector-by-sector across ten sectors. Cross-sector pairs are excluded — same-sector stocks share macro exposures that drive genuine cointegration.
+101 S&P 500 stocks screened sector-by-sector across eight sectors (`SECTORS` in `config.py`). Cross-sector pairs are excluded — same-sector stocks share macro exposures that drive genuine cointegration.
 
 | Sector | Rationale |
 |--------|-----------|
@@ -67,12 +82,10 @@ live_trader.py       — End-of-day live execution via Alpaca Markets
 | Homebuilders | Shared input costs (lumber, land, labour) and mortgage rate exposure |
 | Industrials | Capital goods manufacturers sharing input costs and demand cycles |
 | Real Estate | Rate-sensitive REITs with sector-anchored cap rate exposure |
-| Telecom | Regulated duopoly (T/VZ) with near-identical capex cycle and revenue mix |
-| Consumer Staples | Tight sub-sector pairs (KO/PEP, PG/CL) anchored to commodity input costs |
 
 **Why not Technology or Consumer Discretionary:** Momentum-driven equities violate the stationarity assumption. Hedge ratios drift irreversibly as one leg compounds at multiples of the other — the spread widens without bound rather than mean-reverting.
 
-**Why not Materials or broad Consumer Staples:** Materials (LIN, SHW, FCX, NEM) is a mixed universe without tight enough shared factor exposure — zero cointegrated pairs across all four walk-forward folds. A broad staples universe failed the correlation pre-filter across all 78 candidate pairs. The staples universe here is restricted to tight sub-sectors (beverages, HPC/food) where shared factor exposure is genuine.
+**Why not Materials or Consumer Staples:** Materials (LIN, SHW, FCX, NEM) is a mixed universe without tight enough shared factor exposure — zero cointegrated pairs across all four walk-forward folds. A broad staples universe failed the correlation pre-filter across all 78 candidate pairs.
 
 ### Pair Screening
 
@@ -94,7 +107,7 @@ For each approved pair (Y, X):
 S_t = log(Y_t) − β · log(X_t)
 ```
 
-The hedge ratio β is estimated via rolling OLS on the lookback window and fixed for the forward trading period — no look-ahead bias. The z-score is computed with a 20-bar rolling mean and standard deviation, seeded with the final 20 bars of the training window so the signal is calibrated from day one of each test period.
+The hedge ratio β is the cointegrating OLS coefficient of log Y on log X over the training window (the same β the screener tests), held fixed for the forward trading period. Because β is fitted on log prices it relates *returns*, so each $1 of Y is hedged with $β of X: `shares_x = β · notional_y / price_x`. The z-score is computed with a 20-bar rolling mean and standard deviation; it and the regime detector are seeded with the final 126 bars of the training window (`SignalConfig.zscore_seed_bars`) so the signal is calibrated from day one of each test period.
 
 Regime detection classifies each bar as normal, volatile, trending, or breakdown based on rolling spread volatility ratio, slope, and cross-asset correlation. Positions are halved in volatile regimes and suspended in breakdown regimes.
 
@@ -128,7 +141,7 @@ Three independent circuit breakers:
 - **Drawdown soft limit** — scales new position sizes linearly from 100% to 0% as drawdown moves from 6% to 12%.
 - **Drawdown hard limit** — suspends all trading at 12% drawdown; resumes when drawdown recovers below 3%.
 
-Three pairs permanently blacklisted: O/AVB (COVID artifact), EQR/ESS (Sun Belt vs coastal divergence post-2021), C/PNC (global vs regional bank rate sensitivity mismatch).
+Three pairs are blacklisted in live trading and the in-sample backtest (ignored by walk-forward, since the list was written with hindsight): O/AVB (COVID artifact), EQR/ESS (Sun Belt vs coastal divergence post-2021), C/PNC (global vs regional bank rate sensitivity mismatch).
 
 ### Walk-Forward Validation
 
@@ -139,74 +152,88 @@ Three pairs permanently blacklisted: O/AVB (COVID artifact), EQR/ESS (Sun Belt v
                                                     |── Train (2yr) ──|── Test (1yr) ──|
 ```
 
-Four non-overlapping folds over 2018–2024. Train periods are used only for pair screening and hedge ratio estimation — never for evaluation.
+Four non-overlapping folds over 2018–2024. Everything the test year uses is fitted on its train window alone: pair selection, β, entry/exit/stop thresholds, Kelly sizing statistics, the ADF/half-life quality gate and the minimum holding period. Thresholds are tuned by **nested** walk-forward: inside each train window, pairs are fitted on the first two-thirds and each of the 56 valid threshold combinations (`TuningConfig`) is scored on the last third; the winner is then applied to the test year. The hindsight pair blacklist is ignored unless `--keep-blacklist` is passed. `tests/test_no_lookahead.py` checks that replacing every test-window price leaves the fitted fold model unchanged.
 
 ### Parameter Optimisation
 
-Signal parameters selected via grid search over 48 valid combinations, evaluated exclusively on OOS Sharpe. The objective penalises fold-to-fold inconsistency (0.5 × std of fold Sharpes), excessive drawdown (0.1 × excess above 15%), and sparse signals (flat 0.20 penalty for < 5 trades per fold).
-
-Final parameters: `entry_z = 2.2`, `exit_z = 0.5`, `stop_z = 3.2`.
+Thresholds are chosen inside each training window by `statarb walk-forward` (see above). `statarb optimize` still exists as a sensitivity study, but it scores combinations on the test folds, so its winner is in-sample and must not be reported as OOS.
 
 ---
 
-## Live Trading
+## Installation
 
-`live_trader.py` connects to Alpaca Markets via REST API. Paper trading enabled by default — set `PAPER_TRADING = False` only after 4+ weeks of paper validation.
-
-### Setup
+Python 3.12 or newer.
 
 ```bash
-pip install requests pandas numpy yfinance
-
-# PowerShell
-$env:ALPACA_API_KEY    = "PKxxxxxxxxxxxxxxxxxxxxxxxx"
-$env:ALPACA_API_SECRET = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt -e .        # exact pinned versions
+# or, for development (tests, lint, type checks):
+pip install -r requirements-dev.txt -e .
 ```
 
-### Running
-
-```bash
-python test_live_trader.py   # end-to-end test (7 checks, all paper)
-python live_trader.py        # end-of-day execution
-```
-
-Schedule `live_trader.py` at 3:50pm ET daily. Orders are submitted as market-on-close (MOC).
+`requirements.txt` / `requirements-dev.txt` are fully pinned lock files; `pyproject.toml` holds the compatible version ranges.
 
 ---
 
 ## Running the Research Pipeline
 
-### Prerequisites
-
 ```bash
-pip install pandas numpy statsmodels scipy yfinance plotly pyarrow
+statarb data            # download and cache prices
+statarb screen          # find cointegrated pairs → results/ranked_pairs.csv
+statarb spread          # spread quality report (--no-plot to skip the chart)
+statarb signals         # entry/exit signal statistics
+statarb backtest        # event-driven backtest with quarterly rescreens
+statarb walk-forward    # nested OOS walk-forward (--no-tune, --keep-blacklist)
+statarb report          # interactive HTML dashboard → results/dashboard.html
 ```
 
-### Pipeline
+Every stage also runs as a module, e.g. `python -m statarb.walk_forward`.
+
+### Threshold sensitivity grid (optional, ~30–60 min; in-sample, not OOS)
 
 ```bash
-python data_pipeline.py    # download and cache prices
-python pair_screener.py    # find cointegrated pairs
-python spread_model.py     # build spreads and z-scores
-python signal_generator.py # generate entry/exit signals
-python backtester.py       # event-driven IS backtest
-python walk_forward.py     # OOS walk-forward validation
-python dashboard.py        # interactive HTML dashboard
+statarb optimize
+statarb optimize --resume       # resume after interruption
+statarb optimize --workers 4    # control parallelism
 ```
 
-### Parameter optimisation (optional, ~30–60 min)
+---
+
+## Live Trading
+
+`statarb live` connects to Alpaca Markets via REST API. Paper trading is enabled by default — set `LiveConfig.paper_trading = False` only after 4+ weeks of paper validation.
+
+The live trader uses the same pair model, sizing and circuit breakers as the backtester: β is the screener's cointegrating coefficient, fixed at each rescreen; the z-score is seeded from the screening window; entry/exit/stop thresholds are tuned at each rescreen by the same nested procedure as a walk-forward fold (`LiveConfig.tune_thresholds`, on by default); open positions keep the β and thresholds they were entered with; Kelly sizing uses each pair's lookback statistics (capped at `LiveConfig.max_pair_notional_frac`, 12% by default), and the drawdown monitor and per-pair loss cap (realised + unrealised) follow the same rules.
+
+### Setup
 
 ```bash
-python param_optimizer.py
-python param_optimizer.py --resume     # resume after interruption
-python param_optimizer.py --workers 4  # control parallelism
+# PowerShell
+$env:ALPACA_API_KEY    = "PKxxxxxxxxxxxxxxxxxxxxxxxx"
+$env:ALPACA_API_SECRET = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+
+# bash
+export ALPACA_API_KEY=PKxxxxxxxxxxxxxxxxxxxxxxxx
+export ALPACA_API_SECRET=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ```
+
+Never commit keys or a `.env` file; `.gitignore` excludes them.
+
+### Running
+
+```bash
+python scripts/paper_smoke_test.py   # end-to-end check against your paper account (7 checks)
+statarb live                         # end-of-day execution
+```
+
+Schedule `statarb live` at 3:50pm ET daily. Orders are submitted as market-on-close (MOC). Runtime state (`live_state.json`, `live_ranked_pairs.csv`, `live_logs/`) is written to the working directory and is not tracked by git.
 
 ---
 
 ## Configuration
 
-All parameters in `config.py`:
+All parameters live in `src/statarb/config.py` as dataclasses (`DataConfig`, `ScreenConfig`, `SignalConfig`, `RiskConfig`, `BacktestConfig`, `TuningConfig`, `LiveConfig`). `CFG` is the default instance; `make_config()` returns an independent copy for experiments:
 
 ```python
 # Data
@@ -218,7 +245,7 @@ coint_pvalue_threshold = 0.08    # cointegration p-value threshold
 min_correlation        = 0.70    # minimum return correlation
 chow_significance      = 0.001   # structural break rejection threshold
 
-# Signal
+# Signal (defaults; walk-forward and live tune these per window)
 entry_z = 2.2    # z-score entry threshold
 exit_z  = 0.5    # z-score exit threshold
 stop_z  = 3.2    # z-score stop-loss
@@ -232,23 +259,41 @@ max_drawdown      = 0.12    # portfolio hard circuit breaker
 
 ---
 
+## Development
+
+```bash
+pytest                      # full suite, ~3 min, no network
+pytest --cov=statarb        # with coverage
+ruff check src tests scripts
+mypy
+```
+
+GitHub Actions runs lint, type checks and the test suite on Python 3.12 and 3.13 for every push and pull request.
+
+`tests/golden/synthetic.json` pins the backtest and walk-forward output on a deterministic synthetic universe, so a refactor that silently changes results fails CI. When a change is meant to move the numbers (a methodology fix, say), regenerate it and commit the diff:
+
+```bash
+python -m tests.golden_runner --update
+```
+
+---
+
 ## Key Design Decisions
 
 **Event-driven over vectorised** — the backtester processes one day at a time in chronological order, explicitly carrying forward cash, positions, and equity state. Vectorised approaches make it easy to accidentally introduce look-ahead bias by operating on the full price matrix at once.
 
 **Quarterly re-screening** — the original static approach (screen once, trade the same pairs for 7 years) produced negative returns because pairs like COP/EOG and AME/ITW were traded through their breakdown periods. Re-screening every 63 calendar days on a rolling 504-bar lookback means the engine stops seeing failed relationships within one quarter of their breakdown.
 
-**Z-score seeding** — seeding the rolling z-score with the final 20 bars of the train window eliminates warmup burn at the start of each test period and increases OOS trade count by approximately 30%.
+**Z-score seeding** — seeding the rolling z-score with the final bars of the train window eliminates warmup burn at the start of each test period and increases OOS trade count by approximately 30%.
 
-**OOS Sharpe as the optimisation target** — the grid search evaluates each parameter combination exclusively on out-of-sample test periods. Using IS Sharpe as the target would be a form of data snooping that inflates apparent performance without improving real-world results.
+**Nested tuning instead of OOS-Sharpe optimisation** — picking parameters by their Sharpe on the test folds turns the test folds into training data. Tuning is done inside each training window instead, so the test year is touched exactly once.
 
 ---
 
 ## Limitations
 
-- **Sample size** — 43 OOS trades gives a 95% Sharpe confidence interval of approximately ±0.5. The true out-of-sample Sharpe is likely in the range 1.0–2.0.
-- **Fold 3 regime dependence** — the 2022 insurance sector outperformance may not repeat in a stable rate environment. The median Sharpe (1.434) is the more conservative headline figure.
-- **Fold 4 signal scarcity** — 2023's low-dispersion environment limited the strategy to 3 trades. This reflects genuine market conditions but reduces statistical confidence in fold 4's metrics.
+- **Sample size** — four one-year folds with ~130 trades cannot pin down a Sharpe ratio; a ±0.5 band or wider is typical at this size.
+- **Universe hindsight** — the sector list was refined after seeing results (e.g. Materials dropped for producing no pairs), and tickers are today's S&P 500 members. Both make the backtest look better than a strategy designed in 2018 would have.
 - **Data source** — daily adjusted close prices from yfinance. Survivorship bias is partially mitigated by using a fixed universe defined at project start.
 - **Transaction costs** — slippage modelled as 0.05% flat. Real market impact for larger positions is size-dependent.
 - **Short selling** — assumes unrestricted short selling at zero borrow cost. Borrow availability and cost vary in practice.

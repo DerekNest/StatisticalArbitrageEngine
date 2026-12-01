@@ -1,5 +1,5 @@
 """
-signal_generator.py — Convert z-scores into trade signals and track positions.
+Convert z-scores into trade signals and track positions.
 
 CONCEPT: The classic pairs trade
   When z > +entry_z (spread too wide, Y expensive vs X):
@@ -34,17 +34,18 @@ CONCEPT: Look-ahead bias
   shift throughout.
 """
 
+from __future__ import annotations
+
 import logging
-import warnings
 from enum import Enum
-from typing import Dict, Optional, Tuple
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
-from config import CFG, SignalConfig
+from .config import CFG, Config, SignalConfig
 
-warnings.filterwarnings("ignore")
 log = logging.getLogger(__name__)
 
 
@@ -62,10 +63,23 @@ class Position(Enum):
 # Signal generation
 # ---------------------------------------------------------------------------
 
+def estimate_min_hold(zscore: pd.Series) -> int:
+    """
+    Minimum holding period in bars, from the average 60-bar volatility of the
+    z-score. Returns 3 when there is not enough history for the estimate.
+    Call it on TRAINING data only when the result feeds an OOS test.
+    """
+    raw = zscore.rolling(60).std().mean()
+    if pd.isna(raw) or raw == 0:
+        return 3
+    return max(3, int(raw * 2))
+
+
 def generate_signals(
     spread_df: pd.DataFrame,
-    cfg: SignalConfig = None,
-    regime_series: Optional[pd.Series] = None,
+    cfg: SignalConfig | None = None,
+    regime_series: pd.Series | None = None,
+    min_hold: int | None = None,
 ) -> pd.DataFrame:
     """
     Generate entry/exit signals from the z-score series.
@@ -102,9 +116,13 @@ def generate_signals(
     # Guard: rolling(60).std().mean() returns NaN when fewer than 60 valid
     # zscore bars exist (e.g. short forward windows after a rescreen).
     # Fall back to 3 bars in that case.
-    _raw_min_hold = spread_df["zscore"].rolling(60).std().mean()
-    min_hold = 3 if (pd.isna(_raw_min_hold) or _raw_min_hold == 0) \
-               else max(3, int(_raw_min_hold * 2))
+    #
+    # LOOK-AHEAD GUARD: the default estimate averages the z-score volatility
+    # over the WHOLE frame it is given. On a test window that uses future
+    # bars, so out-of-sample callers must pass `min_hold` estimated on the
+    # training window (see estimate_min_hold).
+    if min_hold is None:
+        min_hold = estimate_min_hold(spread_df["zscore"])
 
     current_pos = 0
     hold_count  = 0
@@ -150,10 +168,9 @@ def generate_signals(
                 hold_count  = 0
                 continue
 
-            # 2. NEW: Time-based stop (Zombie Trade)
-            # Exit if the trade persists too long (e.g., 45 trading days)
-            # Replace 45 with half_life * 2 for a dynamic approach
-            if hold_count > 45:
+            # 2. Time-based stop (zombie trade): exit if the trade persists
+            #    longer than cfg.max_hold_bars.
+            if hold_count > cfg.max_hold_bars:
                 position[i]    = 0
                 trade_close[i] = True
                 current_pos = 0
@@ -192,6 +209,7 @@ def extract_trades(
     pair_name: str,
     price_y: pd.Series,
     price_x: pd.Series,
+    stop_z: float | None = None,
 ) -> pd.DataFrame:
     """
     Extract individual trade records from the signal series.
@@ -202,13 +220,15 @@ def extract_trades(
       - Duration in calendar days
       - Whether it was a winning or losing trade
     """
+    stop_z = CFG.signal.stop_z if stop_z is None else stop_z
     df = signal_df.copy()
     df["price_y"] = price_y
     df["price_x"] = price_x
 
-    trades = []
+    trades: list[dict[str, Any]] = []
     in_trade = False
-    entry_date = entry_z = entry_spread = entry_pos = None
+    entry_date: Any = None
+    entry_z = entry_spread = entry_pos = 0.0
 
     for date, row in df.iterrows():
         if not in_trade and row["trade_open"]:
@@ -239,7 +259,7 @@ def extract_trades(
                 "exit_z":      round(exit_z, 3),
                 "spread_pnl":  round(spread_pnl, 5),
                 "duration_d":  duration,
-                "stop_hit":    abs(exit_z) >= CFG.signal.stop_z,
+                "stop_hit":    abs(exit_z) >= stop_z,
             })
 
             in_trade = False
@@ -254,7 +274,7 @@ def extract_trades(
 # Signal summary statistics
 # ---------------------------------------------------------------------------
 
-def signal_stats(signal_df: pd.DataFrame, trades_df: pd.DataFrame, pair_name: str) -> dict:
+def signal_stats(signal_df: pd.DataFrame, trades_df: pd.DataFrame, pair_name: str) -> dict[str, Any]:
     """
     Summary statistics for the signal — sanity-check before backtesting.
     """
@@ -294,9 +314,11 @@ def signal_stats(signal_df: pd.DataFrame, trades_df: pd.DataFrame, pair_name: st
 def run_all_signals(
     prices: pd.DataFrame,
     ranked_pairs: pd.DataFrame,
-    cfg: SignalConfig = None,
+    cfg: SignalConfig | None = None,
     top_n: int = 10,
-) -> Tuple[Dict[str, pd.DataFrame], pd.DataFrame, pd.DataFrame]:
+    coint_pvalue_threshold: float | None = None,
+    hedge_method: str | None = None,
+) -> tuple[dict[str, pd.DataFrame], pd.DataFrame, pd.DataFrame]:
     """
     Run signal generation for the top N pairs.
 
@@ -305,16 +327,16 @@ def run_all_signals(
         all_trades   : combined trade log DataFrame
         stats_df     : summary statistics per pair
     """
-    from spread_model import compute_spread, detect_regime
+    from .spread import compute_spread, detect_regime
 
     cfg = cfg or CFG.signal
-    pairs = ranked_pairs[
-        ranked_pairs["coint_pvalue"] < CFG.screen.coint_pvalue_threshold
-    ].head(top_n)
+    threshold = CFG.screen.coint_pvalue_threshold if coint_pvalue_threshold is None \
+        else coint_pvalue_threshold
+    pairs = ranked_pairs[ranked_pairs["coint_pvalue"] < threshold].head(top_n)
 
-    signal_data = {}
-    all_trades  = []
-    stats       = []
+    signal_data: dict[str, pd.DataFrame] = {}
+    all_trades: list[pd.DataFrame] = []
+    stats: list[dict[str, Any]] = []
 
     for _, row in pairs.iterrows():
         ty, tx = row["ticker_y"], row["ticker_x"]
@@ -326,8 +348,9 @@ def run_all_signals(
         # Build spread
         spread_df = compute_spread(
             prices[ty], prices[tx],
-            window=CFG.signal.zscore_window,
-            hedge_method=CFG.signal.hedge_method,
+            window=cfg.zscore_window,
+            hedge_method=hedge_method or cfg.hedge_method,
+            ema_span=cfg.zscore_ema_span,
         )
         spread_df = spread_df.dropna(subset=["zscore_smoothed"])
 
@@ -338,7 +361,7 @@ def run_all_signals(
         sig_df = generate_signals(spread_df, cfg, regimes)
 
         # Extract trades
-        trades_df = extract_trades(sig_df, pair_name, prices[ty], prices[tx])
+        trades_df = extract_trades(sig_df, pair_name, prices[ty], prices[tx], cfg.stop_z)
 
         # Stats
         st = signal_stats(sig_df, trades_df, pair_name)
@@ -360,35 +383,36 @@ def run_all_signals(
 
 
 # ---------------------------------------------------------------------------
-# Main
+# CLI stage
 # ---------------------------------------------------------------------------
 
-if __name__ == "__main__":
-    import os
-    from data_pipeline import download_prices, validate_and_clean
+def main(cfg: Config | None = None) -> None:
+    from .data import load_clean_prices
 
-    cfg = CFG
-    os.makedirs("results", exist_ok=True)
+    cfg = cfg or CFG
+    Path("results").mkdir(exist_ok=True)
 
     print("\n" + "="*60)
-    print("  SPRINT 2 — SIGNAL GENERATOR")
+    print("  SIGNAL GENERATOR")
     print("="*60)
 
-    # Load data + pairs
-    all_tickers = [t for tickers in cfg.sectors.values() for t in tickers]
-    raw_prices  = download_prices(all_tickers, cfg.data.start_date, cfg.data.end_date)
-    prices, _   = validate_and_clean(raw_prices, cfg.data.min_history)
+    prices = load_clean_prices(cfg)
     ranked_pairs = pd.read_csv("results/ranked_pairs.csv")
 
     print("\nGenerating signals for top 10 pairs...\n")
-    signal_data, all_trades, stats_df = run_all_signals(
-        prices, ranked_pairs, cfg.signal, top_n=10
+    _, all_trades, stats_df = run_all_signals(
+        prices, ranked_pairs, cfg.signal, top_n=10,
+        coint_pvalue_threshold=cfg.screen.coint_pvalue_threshold,
     )
 
-    print(f"\n--- Signal Summary ---")
+    print("\n--- Signal Summary ---")
     print(stats_df.to_string(index=False))
 
     all_trades.to_csv("results/trade_log.csv", index=False)
     stats_df.to_csv("results/signal_stats.csv", index=False)
     print(f"\n✓ {len(all_trades)} trades logged to results/trade_log.csv")
-    print(f"  Next step: run backtester.py (Sprint 3)")
+    print("  Next step: statarb backtest")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,5 +1,5 @@
 """
-backtester.py — Event-driven backtesting engine with quarterly re-screening.
+Event-driven backtesting engine with quarterly re-screening.
 
 CONCEPT: Event-driven vs vectorised backtesting
   Vectorised backtesting (numpy operations over the whole array) is fast
@@ -18,27 +18,24 @@ CONCEPT: Dollar-neutral pairs book
   The portfolio is MARKET-NEUTRAL: long and short dollars cancel.
 
 CONCEPT: Quarterly re-screening — the right pattern
-  The walk-forward optimizer achieves its 1.80 OOS Sharpe because each
-  fold does the following:
+  Each walk-forward fold does the following:
 
-    1. Screen pairs on TRAIN window  →  get hedge ratio β
-    2. Fix β at its final train value
-    3. Build spread + z-score on the entire TEST window using that fixed β
+    1. Screen pairs on TRAIN window  →  cointegrating hedge ratio β
+    2. Hold β fixed
+    3. Build spread + z-score on the TEST window using that fixed β, seeded
+       with the last train bars
     4. Generate signals over TEST window
     5. Run backtester on TEST window
 
-  The _rescreen() method replicates this exactly:
+  The _rescreen() method follows the same pattern through the shared
+  strategy functions (fit_pair_model, forward_signals):
 
-    1. Screen pairs on prices[:rescreen_date]  →  LOOKBACK_DAYS rolling window
-    2. Fix β = last value of rolling OLS hedge on that lookback window
-    3. Build spread + z-score on prices[rescreen_date:]  using fixed β
+    1. Screen pairs on prices[:rescreen_date]  →  screen_lookback_bars window
+    2. Fix β = the screener's cointegrating OLS coefficient on that window
+    3. Build spread + z-score on prices[rescreen_date:] using fixed β, seeded
+       with the last zscore_seed_bars lookback bars
     4. Generate signals over prices[rescreen_date:]
     5. Register those signals — the main loop can now trade them
-
-  This is why the previous version was broken: it built signals ONLY on
-  the lookback window (past), so when the main loop asked for a signal
-  on today's date, that date didn't exist in signal_df → trade_open
-  never fired → 36 trades in 6 years.
 
   NO look-ahead bias:
   - Hedge ratio comes only from prices[:rescreen_date]
@@ -50,35 +47,30 @@ CONCEPT: Realistic cost modelling
   S&P 500 stocks at retail sizes.
 """
 
+from __future__ import annotations
+
 import logging
-import warnings
 from dataclasses import dataclass
-from typing import Dict, List, Tuple
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
-from config import CFG, RiskConfig
-from risk_manager import (
-    DrawdownMonitor, kelly_size,
-    compute_trade_cost, passes_quality_gate, portfolio_risk_report,
+from .config import CFG, Config, RiskConfig
+from .metrics import portfolio_risk_report
+from .sizing import (
+    DrawdownMonitor,
+    compute_trade_cost,
+    hedge_leg_shares,  # noqa: F401  (re-exported for callers of the look-ahead fix)
+    kelly_from_stats,
+    pair_loss_breached,
+    passes_quality_gate,
+    size_pair_legs,
+    target_notional,
 )
 
-warnings.filterwarnings("ignore")
 log = logging.getLogger(__name__)
-
-# ---------------------------------------------------------------------------
-# Re-screening constants — mirror the walk-forward fold parameters
-# ---------------------------------------------------------------------------
-
-# How often to re-screen (calendar days between rescreens).
-# 90 days ≈ quarterly — same cadence as CFG.data.rescreen_every_days.
-RESCREEN_CALENDAR_DAYS = 63
-
-# Rolling lookback window (trading days) for cointegration tests at each rescreen.
-# 504 = 2 trading years — matches the WF train window length that produced
-# the 1.80 OOS Sharpe. Do not shorten: fewer bars → weaker coint tests.
-SCREEN_LOOKBACK_BARS = 504
 
 
 # ---------------------------------------------------------------------------
@@ -114,47 +106,53 @@ class PairsBacktester:
     def __init__(
         self,
         prices:         pd.DataFrame,
-        signal_data:    Dict[str, pd.DataFrame],
+        signal_data:    dict[str, pd.DataFrame],
         ranked_pairs:   pd.DataFrame,
         signal_stats:   pd.DataFrame,
         spread_quality: pd.DataFrame,
-        cfg:            RiskConfig = None,
+        cfg:            RiskConfig | None = None,
+        engine_cfg:     Config | None = None,
     ):
+        """
+        cfg        : risk settings used for sizing and circuit breakers
+        engine_cfg : full engine config (screening, signal, backtest settings)
+                     used by rescreens and the approval gate. Defaults to CFG.
+        """
         self.prices         = prices
         self.signal_data    = signal_data          # updated at each rescreen
         self.ranked_pairs   = ranked_pairs         # updated at each rescreen
         self.signal_stats   = signal_stats         # updated at each rescreen
         self.spread_quality = spread_quality       # updated at each rescreen
-        self.cfg            = cfg or CFG.risk
+        self.engine_cfg     = engine_cfg or CFG
+        self.cfg            = cfg or self.engine_cfg.risk
+        self.bt_cfg         = self.engine_cfg.backtest
 
         self.cash           = self.cfg.capital
         self.equity         = self.cfg.capital
-        self.open_trades:   Dict[str, OpenTrade] = {}
-        self.equity_curve:  List[dict] = []
-        self.closed_trades: List[dict] = []
-        self.rescreen_log:  List[dict] = []
-        self.pair_realised_pnl: Dict[str, float] = {}
-        self.blacklisted:   set = set()
+        self.open_trades:   dict[str, OpenTrade] = {}
+        self.equity_curve:  list[dict[str, Any]] = []
+        self.closed_trades: list[dict[str, Any]] = []
+        self.rescreen_log:  list[dict[str, Any]] = []
+        self.pair_realised_pnl: dict[str, float] = {}
+        self.blacklisted:   set[str] = set()
 
-        self.dd_monitor = DrawdownMonitor(
-            soft_limit=self.cfg.max_drawdown * 0.5,
-            hard_limit=self.cfg.max_drawdown,
-        )
+        self.dd_monitor = DrawdownMonitor.from_risk_config(self.cfg)
 
     # ------------------------------------------------------------------
     # Pair approval gate
     # ------------------------------------------------------------------
 
-    def _approved_pairs(self) -> List[str]:
+    def _approved_pairs(self) -> list[str]:
         """Quality-gate + ticker-diversification filter on current ranked_pairs."""
-        approved      = []
-        ticker_counts: Dict[str, int] = {}
+        approved: list[str] = []
+        ticker_counts: dict[str, int] = {}
+        config_blacklist = set(self.cfg.pair_blacklist)
+        per_ticker = self.bt_cfg.max_pairs_per_ticker
 
         for _, row in self.ranked_pairs.iterrows():
             ty, tx    = row["ticker_y"], row["ticker_x"]
             pair_name = f"{ty}/{tx}"
 
-            config_blacklist = set(getattr(self.cfg, "pair_blacklist", ()))
             if pair_name in self.blacklisted or pair_name in config_blacklist:
                 continue
             if pair_name not in self.signal_data:
@@ -167,19 +165,19 @@ class PairsBacktester:
 
             ok, reason = passes_quality_gate(
                 stats_row.iloc[0].to_dict(),
-                min_trades=0,   # no minimum trades filter — we want to keep promising pairs that just haven't traded yet
-                min_adf_pvalue_threshold=0.10,
+                min_trades=0,   # keep promising pairs that just haven't traded yet
+                min_adf_pvalue_threshold=self.bt_cfg.gate_adf_pvalue,
                 adf_pvalue=float(qual_row.iloc[0]["adf_pvalue"]),
             )
 
             if ok:
                 # Hurst filter — reject trending spreads before allocating capital
                 hurst = float(row.get("hurst_exp", 0.5))
-                if hurst >= 0.45:
-                    log.debug(f"  Excluding {pair_name}: Hurst={hurst:.3f} >= 0.45 (trending)")
+                if hurst >= self.bt_cfg.gate_max_hurst:
+                    log.debug(f"  Excluding {pair_name}: Hurst={hurst:.3f} (trending)")
                     continue
 
-                if ticker_counts.get(ty, 0) < 2 and ticker_counts.get(tx, 0) < 2:
+                if ticker_counts.get(ty, 0) < per_ticker and ticker_counts.get(tx, 0) < per_ticker:
                     approved.append(pair_name)
                 ticker_counts[ty] = ticker_counts.get(ty, 0) + 1
                 ticker_counts[tx] = ticker_counts.get(tx, 0) + 1
@@ -193,44 +191,41 @@ class PairsBacktester:
     # Quarterly re-screening  ← THE CORE FIX
     # ------------------------------------------------------------------
 
-    def _rescreen(self, rescreen_date: pd.Timestamp) -> List[str]:
+    def _rescreen(self, rescreen_date: pd.Timestamp) -> list[str]:
         """
         Re-screen pairs and rebuild forward-looking signal data.
 
-        Pattern mirrors walk_forward.run_fold() exactly:
-
           Step 1  Screen pairs on prices[:rescreen_date] (lookback window)
-          Step 2  Fix hedge ratio β = last value from lookback OLS
-          Step 3  Build spread + z-score on prices[rescreen_date:]
-                  using that fixed β  (rolling mean/std — no look-ahead)
-          Step 4  Generate signals on prices[rescreen_date:]
-          Step 5  Register signals in self.signal_data — main loop can trade them
+          Step 2  strategy.fit_pair_model() for each surviving pair: β is the
+                  screener's cointegrating β; min-hold, quality and sizing
+                  stats come from the lookback window only
+          Step 3' strategy.forward_signals(): spread + signals on
+                  prices[rescreen_date:] with β fixed, seeded with lookback
+                  bars (all rolling statistics causal)
+          Step 3  Register signals in self.signal_data — main loop can trade them
 
         Open positions are NOT disturbed. They keep their original signal_df
         and exit naturally when trade_close fires.
         """
-        from data_pipeline import build_sector_universe
-        from pair_screener import screen_all_sectors
-        from spread_model import compute_spread, detect_regime, fit_ou_process
-        from signal_generator import (
-            generate_signals, extract_trades,
-            signal_stats as sig_stats_fn,
-        )
-        from statsmodels.tsa.stattools import adfuller
+        from .data import build_sector_universe
+        from .screening import screen_all_sectors
+        from .strategy import fit_pair_model, forward_signals, lookback_signal_stats
 
+        ecfg = self.engine_cfg
+        lookback_bars = self.bt_cfg.screen_lookback_bars
         log.info(f"  [RESCREEN] {rescreen_date.date()}")
 
         # ── Step 1: Screen on lookback window (strictly historical) ──────
-        lookback_prices = self.prices.loc[:rescreen_date].iloc[-SCREEN_LOOKBACK_BARS:]
-        if len(lookback_prices) < SCREEN_LOOKBACK_BARS // 2:
+        lookback_prices = self.prices.loc[:rescreen_date].iloc[-lookback_bars:]
+        if len(lookback_prices) < lookback_bars // 2:
             log.warning("  [RESCREEN] Not enough history — skipping")
             return self._approved_pairs()
 
-        universe   = build_sector_universe(lookback_prices, CFG.sectors)
+        universe   = build_sector_universe(lookback_prices, ecfg.sectors)
         new_ranked = screen_all_sectors(
             universe,
-            CFG.screen,
-            top_n_per_sector=8,   # keep more candidates at this stage since some may fail quality gate
+            ecfg.screen,
+            top_n_per_sector=self.bt_cfg.top_n_per_sector,
             lookback_days=None,   # use full lookback_prices (already sliced)
         )
 
@@ -242,18 +237,17 @@ class PairsBacktester:
             return self._approved_pairs()
 
         new_ranked = new_ranked[
-            new_ranked["coint_pvalue"] < CFG.screen.coint_pvalue_threshold
+            new_ranked["coint_pvalue"] < ecfg.screen.coint_pvalue_threshold
         ].reset_index(drop=True)
 
-        # ── Step 2-4: Fix β on lookback, build signals on forward window ─
-        # forward_prices = everything from rescreen_date onward.
-        # This is what the main loop will trade. It is NOT future data at
-        # the time of running — we only USE these signals day-by-day in
-        # chronological order, never reading ahead.
+        # ── Step 2: shared pair model on the forward window ───────────────
+        # forward_prices = everything from rescreen_date onward. The main
+        # loop only USES these signals day-by-day in chronological order,
+        # and every rolling statistic is causal.
         forward_prices = self.prices.loc[rescreen_date:]
 
-        new_stats:   List[dict] = []
-        new_quality: List[dict] = []
+        new_stats:   list[dict[str, Any]] = []
+        new_quality: list[dict[str, Any]] = []
 
         for _, row in new_ranked.iterrows():
             ty, tx    = row["ticker_y"], row["ticker_x"]
@@ -262,84 +256,18 @@ class PairsBacktester:
             if ty not in self.prices.columns or tx not in self.prices.columns:
                 continue
 
-            # ── Step 2: Hedge ratio fixed at end of lookback window ──────
-            lookback_spread_df = compute_spread(
-                lookback_prices[ty], lookback_prices[tx],
-                window=CFG.signal.zscore_window,
-                hedge_method=CFG.signal.hedge_method,
-            )
-            if lookback_spread_df.empty or lookback_spread_df["hedge_ratio"].isna().all():
+            model = fit_pair_model(ty, tx, float(row["hedge_ratio"]), lookback_prices, ecfg)
+            if model is None:
+                continue
+            seed = min(len(lookback_prices), ecfg.signal.zscore_seed_bars)
+            sig_df = forward_signals(model, lookback_prices, forward_prices, ecfg.signal, seed)
+            if sig_df is None:
                 continue
 
-            fixed_hedge = float(
-                lookback_spread_df["hedge_ratio"].dropna().iloc[-1]
-            )
+            new_stats.append(lookback_signal_stats(model, lookback_prices, ecfg.signal))
+            new_quality.append(model.quality)
 
-            # ── Step 3: Build spread + z-score on forward window ─────────
-            # Using fixed_hedge throughout — no peeking at future prices
-            # to re-estimate β.
-            fwd_log_y  = np.log(forward_prices[ty])
-            fwd_log_x  = np.log(forward_prices[tx])
-            fwd_spread = fwd_log_y - fixed_hedge * fwd_log_x
-
-            w           = CFG.signal.zscore_window
-            spread_mean = fwd_spread.rolling(w, min_periods=w // 2).mean()
-            spread_std  = (
-                fwd_spread.rolling(w, min_periods=w // 2)
-                .std()
-                .replace(0, np.nan)
-            )
-            zscore    = (fwd_spread - spread_mean) / spread_std
-            zscore_sm = zscore.ewm(span=3, adjust=False).mean()
-
-            fwd_spread_df = pd.DataFrame({
-                "log_y":           fwd_log_y,
-                "log_x":           fwd_log_x,
-                "hedge_ratio":     fixed_hedge,
-                "spread":          fwd_spread,
-                "spread_mean":     spread_mean,
-                "spread_std":      spread_std,
-                "zscore":          zscore,
-                "zscore_smoothed": zscore_sm,
-            }).dropna(subset=["zscore_smoothed"])
-
-            # Need at least 60 bars so the rolling(60).std() inside
-            # generate_signals() returns a non-NaN mean for min_hold.
-            if len(fwd_spread_df) < 60:
-                continue
-
-            # ── Step 4: Generate signals on forward window ────────────────
-            regimes = detect_regime(fwd_spread_df)
-            sig_df  = generate_signals(fwd_spread_df, CFG.signal, regimes)
-
-            # Signal stats (Kelly sizing uses win_rate / avg_win / avg_loss
-            # from the lookback window, not the forward window — no look-ahead)
-            lookback_sig_df = generate_signals(
-                lookback_spread_df.dropna(subset=["zscore_smoothed"]),
-                CFG.signal,
-                detect_regime(
-                    lookback_spread_df.dropna(subset=["zscore_smoothed"])
-                ),
-            )
-            lookback_trades = extract_trades(
-                lookback_sig_df, pair_name,
-                lookback_prices[ty], lookback_prices[tx],
-            )
-            st = sig_stats_fn(lookback_sig_df, lookback_trades, pair_name)
-            new_stats.append(st)
-
-            # Spread quality from lookback window
-            ou    = fit_ou_process(lookback_spread_df["spread"].dropna())
-            adf_p = adfuller(
-                lookback_spread_df["spread"].dropna(), maxlag=5, autolag="AIC"
-            )[1]
-            new_quality.append({
-                "pair":           pair_name,
-                "adf_pvalue":     adf_p,
-                "half_life_days": ou["half_life"],
-            })
-
-            # ── Step 5: Register forward-looking signal_df ────────────────
+            # ── Step 3: Register forward-looking signal_df ────────────────
             # Existing open trades keep their OLD signal_df until they close
             # naturally. Only pairs not currently open get overwritten.
             if pair_name not in self.open_trades:
@@ -376,44 +304,29 @@ class PairsBacktester:
         price_y:    float,
         price_x:    float,
         scale:      float,
-    ) -> Tuple[float, float, float]:
+    ) -> tuple[float, float, float]:
         """Returns (shares_y, shares_x, notional_y) or (0, 0, 0)."""
         stats_row = self.signal_stats[self.signal_stats["pair"] == pair_name]
         if stats_row.empty:
             return 0.0, 0.0, 0.0
 
-        st       = stats_row.iloc[0]
-        win_rate = st["win_rate"] / 100.0
-        avg_win  = st["avg_win"]
-        raw_loss = st["avg_loss"]
-
-        if pd.isna(raw_loss) or raw_loss == 0.0:
-            avg_loss = -abs(avg_win) * 0.5
-        else:
-            avg_loss = raw_loss
-
-        f = kelly_size(win_rate, avg_win, avg_loss, self.cfg.kelly_fraction)
-        if f <= 0:
+        f = kelly_from_stats(stats_row.iloc[0].to_dict(), self.cfg.kelly_fraction)
+        notional_y = target_notional(self.equity, f, scale, self.cfg)
+        if notional_y <= 0:
             return 0.0, 0.0, 0.0
 
-        notional_y  = self.equity * f * scale * self.cfg.risk_per_trade / 0.02
-        notional_y  = min(notional_y, self.equity * 0.25)   # hard cap: max 15% per leg
-        shares_y    = notional_y / price_y
-        hedge_ratio = float(signal_row["hedge_ratio"])
-        shares_x    = (shares_y * hedge_ratio * price_x) / price_x
-
-        if notional_y < 500:
-            return 0.0, 0.0, 0.0
-
+        shares_y, shares_x = size_pair_legs(
+            notional_y, price_y, price_x, float(signal_row["hedge_ratio"])
+        )
         return shares_y, shares_x, notional_y
 
     # ------------------------------------------------------------------
     # Core simulation loop
     # ------------------------------------------------------------------
 
-    def run(self) -> dict:
+    def run(self) -> dict[str, Any]:
         """
-        Main event-driven loop. Re-screens every RESCREEN_CALENDAR_DAYS.
+        Main event-driven loop. Re-screens every ``backtest.rescreen_days`` calendar days.
         """
         approved = self._approved_pairs()
         if not approved:
@@ -422,11 +335,13 @@ class PairsBacktester:
 
         all_dates         = self.prices.index
         last_screen_date  = all_dates[0]
+        rescreen_days     = self.bt_cfg.rescreen_days
+        lookback_bars     = self.bt_cfg.screen_lookback_bars
 
         log.info(
             f"Backtest {all_dates[0].date()} → {all_dates[-1].date()} | "
-            f"rescreen every {RESCREEN_CALENDAR_DAYS} calendar days | "
-            f"lookback {SCREEN_LOOKBACK_BARS} bars"
+            f"rescreen every {rescreen_days} calendar days | "
+            f"lookback {lookback_bars} bars"
         )
         log.info(f"Initial pairs: {approved}")
 
@@ -436,8 +351,8 @@ class PairsBacktester:
             calendar_days_elapsed = (date - last_screen_date).days
             bars_available        = len(self.prices.loc[:date])
 
-            if (calendar_days_elapsed >= RESCREEN_CALENDAR_DAYS
-                    and bars_available >= SCREEN_LOOKBACK_BARS):
+            if (calendar_days_elapsed >= rescreen_days
+                    and bars_available >= lookback_bars):
                 approved         = self._rescreen(date)
                 last_screen_date = date
 
@@ -480,11 +395,11 @@ class PairsBacktester:
                 # Previously only realised P&L was checked, so a position
                 # bleeding $7k unrealised would never trip the breaker until
                 # it closed — by which point the damage was done.
-                max_loss_cap  = getattr(self.cfg, "max_loss_per_pair", 0.025)
                 realised_loss = self.pair_realised_pnl.get(pair_name, 0.0)
                 unrealised    = self._pair_mtm(pair_name, date)
                 total_loss    = realised_loss + unrealised
-                if total_loss < -(self.cfg.capital * max_loss_cap):
+                if pair_loss_breached(realised_loss, unrealised,
+                                      self.cfg.capital, self.cfg.max_loss_per_pair):
                     log.info(
                         f"  PAIR LOSS CAP: {pair_name} "
                         f"realised=${realised_loss:+,.0f} unrealised=${unrealised:+,.0f} "
@@ -678,7 +593,7 @@ class PairsBacktester:
     # Results
     # ------------------------------------------------------------------
 
-    def _compile_results(self) -> dict:
+    def _compile_results(self) -> dict[str, Any]:
         equity_df = pd.DataFrame(self.equity_curve).set_index("date")
         trades_df = pd.DataFrame(self.closed_trades)
         metrics   = portfolio_risk_report(equity_df["equity"])
@@ -703,34 +618,32 @@ class PairsBacktester:
 
 
 # ---------------------------------------------------------------------------
-# Main
+# CLI stage
 # ---------------------------------------------------------------------------
 
-if __name__ == "__main__":
-    import os
-    from data_pipeline import download_prices, validate_and_clean
-    from signal_generator import run_all_signals
+def main(cfg: Config | None = None) -> None:
+    from .data import load_clean_prices
+    from .signals import run_all_signals
 
-    cfg = CFG
-    os.makedirs("results", exist_ok=True)
+    cfg = cfg or CFG
+    Path("results").mkdir(exist_ok=True)
 
     print("\n" + "="*60)
     print("  BACKTESTER — with quarterly re-screening")
     print("="*60)
-    print(f"  Rescreen every : {RESCREEN_CALENDAR_DAYS} calendar days")
-    print(f"  Lookback window: {SCREEN_LOOKBACK_BARS} trading days (2yr)")
+    print(f"  Rescreen every : {cfg.backtest.rescreen_days} calendar days")
+    print(f"  Lookback window: {cfg.backtest.screen_lookback_bars} trading days")
 
-    all_tickers = [t for tickers in cfg.sectors.values() for t in tickers]
-    raw_prices  = download_prices(all_tickers, cfg.data.start_date, cfg.data.end_date)
-    prices, _   = validate_and_clean(raw_prices, cfg.data.min_history)
+    prices = load_clean_prices(cfg)
 
     # Initial pair list — used for Day 0 only; overwritten at first rescreen
     ranked_pairs   = pd.read_csv("results/ranked_pairs.csv")
     spread_quality = pd.read_csv("results/spread_quality.csv")
 
     print("\nBuilding initial signals...")
-    signal_data, all_trades, signal_stats = run_all_signals(
-        prices, ranked_pairs, cfg.signal, top_n=10
+    signal_data, _, signal_stats = run_all_signals(
+        prices, ranked_pairs, cfg.signal, top_n=10,
+        coint_pvalue_threshold=cfg.screen.coint_pvalue_threshold,
     )
 
     print("\nRunning backtest...\n")
@@ -741,6 +654,7 @@ if __name__ == "__main__":
         signal_stats=signal_stats,
         spread_quality=spread_quality,
         cfg=cfg.risk,
+        engine_cfg=cfg,
     )
     results = bt.run()
 
@@ -753,7 +667,7 @@ if __name__ == "__main__":
         rsc = results["rescreens"]
 
         print(f"\n{'='*60}")
-        print(f"  BACKTEST RESULTS")
+        print("  BACKTEST RESULTS")
         print(f"{'='*60}")
         print(f"  Period:         {eq.index[0].date()} → {eq.index[-1].date()}")
         print(f"  Starting cap:   ${cfg.risk.capital:>12,.2f}")
@@ -772,11 +686,11 @@ if __name__ == "__main__":
         print(f"{'='*60}")
 
         if not results["pair_pnl"].empty:
-            print(f"\n--- P&L by Pair ---")
+            print("\n--- P&L by Pair ---")
             print(results["pair_pnl"].to_string())
 
         if not rsc.empty:
-            print(f"\n--- Re-screen Log ---")
+            print("\n--- Re-screen Log ---")
             print(rsc.to_string(index=False))
 
         eq.to_csv("results/equity_curve.csv")
@@ -785,5 +699,9 @@ if __name__ == "__main__":
         pd.DataFrame([m]).to_csv("results/metrics.csv", index=False)
         rsc.to_csv("results/rescreen_log.csv", index=False)
 
-        print(f"\n✓ Results saved to results/")
-        print(f"  Next step: run walk_forward.py (Sprint 4)")
+        print("\n✓ Results saved to results/")
+        print("  Next step: statarb walk-forward")
+
+
+if __name__ == "__main__":
+    main()

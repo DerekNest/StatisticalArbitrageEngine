@@ -1,5 +1,5 @@
 """
-dashboard.py — Interactive Plotly performance dashboard.
+Interactive Plotly performance dashboard and spread plots.
 
 Generates a single self-contained HTML file with all charts.
 Open it in any browser — no server required.
@@ -15,20 +15,19 @@ Charts:
   8. Monthly returns heatmap
 """
 
+from __future__ import annotations
+
 import logging
-import os
-import warnings
 from pathlib import Path
-from typing import Optional
-from config import CFG
+from typing import Any
 
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
-import plotly.express as px
 from plotly.subplots import make_subplots
 
-warnings.filterwarnings("ignore")
+from .config import CFG, Config
+
 log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -70,7 +69,7 @@ def _layout_defaults(title: str = "") -> dict:
 
 def chart_equity_curve(
     equity_curve: pd.DataFrame,
-    wf_equity: Optional[pd.Series] = None,
+    wf_equity: pd.Series | None = None,
     initial_capital: float = 100_000,
 ) -> go.Figure:
     """Equity curve — always shows OOS stitched curve rebased to $100k start."""
@@ -253,7 +252,7 @@ def chart_spread_zscore(
     entry_z: float = 2.0,
     exit_z: float = 0.5,
     stop_z: float = 3.5,
-    signal_df: Optional[pd.DataFrame] = None,
+    signal_df: pd.DataFrame | None = None,
 ) -> go.Figure:
     """Spread z-score chart with trade markers."""
     fig = make_subplots(
@@ -412,7 +411,7 @@ def chart_monthly_returns(equity_curve: pd.DataFrame) -> go.Figure:
     n_years = len(years)
 
     # Build as plain Python lists of None (not np.nan) for Plotly compatibility
-    matrix = [[None] * 13 for _ in range(n_years)]
+    matrix: list[list[float | None]] = [[None] * 13 for _ in range(n_years)]
     text   = [[""]   * 13 for _ in range(n_years)]
 
     all_vals = []   # collect for colorscale calibration
@@ -429,7 +428,7 @@ def chart_monthly_returns(equity_curve: pd.DataFrame) -> go.Figure:
                 all_vals.append(v)
         if year_vals:
             ann = (np.prod([1 + r / 100 for r in year_vals]) - 1) * 100
-            matrix[i][12] = ann
+            matrix[i][12] = float(ann)
             text[i][12]   = f"{ann:+.1f}%"
             all_vals.append(ann)
 
@@ -483,11 +482,94 @@ def chart_monthly_returns(equity_curve: pd.DataFrame) -> go.Figure:
 
 
 # ---------------------------------------------------------------------------
+# Visualisation helper (Plotly)
+# ---------------------------------------------------------------------------
+
+def plot_spread(
+    spread_df: pd.DataFrame,
+    pair_name: str,
+    entry_z: float = 2.0,
+    exit_z: float = 0.5,
+    stop_z: float = 3.5,
+    show: bool = True,
+) -> go.Figure:
+    """
+    Plot price ratio, spread, and z-score for a pair.
+    Returns the figure object so it can be saved or embedded.
+    """
+    fig = make_subplots(
+        rows=3, cols=1,
+        shared_xaxes=True,
+        subplot_titles=["Log Prices", "Spread (log_y − β·log_x)", "Z-Score"],
+        vertical_spacing=0.08,
+        row_heights=[0.3, 0.3, 0.4],
+    )
+
+    # --- Row 1: Log prices ---
+    fig.add_trace(go.Scatter(
+        x=spread_df.index, y=spread_df["log_y"],
+        name=pair_name.split("/")[0], line=dict(color="#4f8ef7", width=1.5)
+    ), row=1, col=1)
+    fig.add_trace(go.Scatter(
+        x=spread_df.index, y=spread_df["log_x"],
+        name=pair_name.split("/")[1], line=dict(color="#f7884f", width=1.5)
+    ), row=1, col=1)
+
+    # --- Row 2: Spread ---
+    fig.add_trace(go.Scatter(
+        x=spread_df.index, y=spread_df["spread"],
+        name="Spread", line=dict(color="#aaaaaa", width=1.2)
+    ), row=2, col=1)
+    fig.add_trace(go.Scatter(
+        x=spread_df.index, y=spread_df["spread_mean"],
+        name="Rolling mean", line=dict(color="#ffffff", width=1, dash="dash")
+    ), row=2, col=1)
+
+    # --- Row 3: Z-score with trade zones ---
+    fig.add_trace(go.Scatter(
+        x=spread_df.index, y=spread_df["zscore_smoothed"],
+        name="Z-score", line=dict(color="#a78bfa", width=1.5)
+    ), row=3, col=1)
+
+    # Add threshold lines
+    for z, color, label in [
+        ( entry_z, "#22c55e", f"Entry (+{entry_z})"),
+        (-entry_z, "#22c55e", f"Entry (−{entry_z})"),
+        ( exit_z,  "#facc15", f"Exit (+{exit_z})"),
+        (-exit_z,  "#facc15", f"Exit (−{exit_z})"),
+        ( stop_z,  "#ef4444", f"Stop (+{stop_z})"),
+        (-stop_z,  "#ef4444", f"Stop (−{stop_z})"),
+        (0,        "#888888", "Mean"),
+    ]:
+        fig.add_hline(y=z, line_color=color, line_width=1,
+                      line_dash="dot" if abs(z) != stop_z else "dash",
+                      annotation_text=label if z > 0 else "",
+                      annotation_position="top right", row=3, col=1)
+
+    fig.update_layout(
+        title=dict(text=f"Spread Analysis: {pair_name}", font=dict(size=16)),
+        paper_bgcolor="#111827",
+        plot_bgcolor="#1f2937",
+        font=dict(color="#e5e7eb", family="monospace"),
+        legend=dict(orientation="h", y=-0.05),
+        height=700,
+        margin=dict(l=50, r=50, t=60, b=50),
+    )
+    fig.update_xaxes(gridcolor="#374151", showgrid=True)
+    fig.update_yaxes(gridcolor="#374151", showgrid=True)
+
+    if show:
+        fig.show()
+
+    return fig
+
+
+# ---------------------------------------------------------------------------
 # Metrics summary card (HTML)
 # ---------------------------------------------------------------------------
 
-def _metrics_card(metrics: dict, n_trades: int) -> str:
-    def fmt(k, v):
+def _metrics_card(metrics: dict[str, Any], n_trades: int) -> str:
+    def fmt(k: str, v: Any) -> str:
         if "pct" in k or "return" in k.lower() or "vol" in k.lower() or "dd" in k.lower():
             color = GREEN if v >= 0 else RED
             return f'<span style="color:{color}">{v:+.2f}%</span>'
@@ -537,11 +619,11 @@ def build_dashboard(
     equity_curve:     pd.DataFrame,
     trades:           pd.DataFrame,
     pair_pnl:         pd.DataFrame,
-    metrics:          dict,
-    spread_data:      dict,
-    signal_data:      dict,
-    fold_summary:     Optional[pd.DataFrame] = None,
-    wf_equity:        Optional[pd.Series]    = None,
+    metrics:          dict[str, Any],
+    spread_data:      dict[str, pd.DataFrame],
+    signal_data:      dict[str, pd.DataFrame],
+    fold_summary:     pd.DataFrame | None = None,
+    wf_equity:        pd.Series | None    = None,
     output_path:      str = "results/dashboard.html",
 ) -> str:
     """
@@ -555,7 +637,7 @@ def build_dashboard(
         list(spread_data.keys())[0] if spread_data else None
     )
 
-    charts = {}
+    charts: dict[str, go.Figure] = {}
 
     charts["equity"]      = chart_equity_curve(equity_curve)
     charts["drawdown"]    = chart_drawdown(equity_curve)      # IS: continuous curve needed
@@ -574,13 +656,21 @@ def build_dashboard(
         charts["wf_folds"] = chart_wf_folds(fold_summary)
 
     # Convert charts to HTML div strings
-    def to_div(fig, height=380):
+    def to_div(fig: go.Figure, height: int = 380) -> str:
         fig.update_layout(height=height)
         return to_html(fig, full_html=False, include_plotlyjs=False, config={
             "displayModeBar": True,
             "modeBarButtonsToRemove": ["lasso2d", "select2d"],
             "displaylogo": False,
         })
+
+    if pair_pnl.empty:
+        active_pairs_html = f'<div style="color:{TEXT_MUT}">No data</div>'
+    else:
+        active_pairs_html = "".join(
+            f'<div style="color:{TEXT_MUT};font-size:11px;padding:2px 0">{p}</div>'
+            for p in pair_pnl.index.tolist()
+        )
 
     n_trades_display = metrics.get("n_oos_trades", len(trades))
     metrics_html = _metrics_card(metrics, n_trades_display)
@@ -623,7 +713,7 @@ def build_dashboard(
   <div>{metrics_html}</div>
   <div class="panel" style="align-self:start">
     <div style="color:{TEXT_PRI};font-size:12px;font-weight:bold;margin-bottom:8px">ACTIVE PAIRS</div>
-    {''.join(f'<div style="color:{TEXT_MUT};font-size:11px;padding:2px 0">{p}</div>' for p in pair_pnl.index.tolist()) if not pair_pnl.empty else '<div style="color:{TEXT_MUT}">No data</div>'}
+    {active_pairs_html}
   </div>
 </div>
 
@@ -655,28 +745,25 @@ def build_dashboard(
 
 
 # ---------------------------------------------------------------------------
-# Main — wire everything together
+# CLI stage — wire everything together
 # ---------------------------------------------------------------------------
 
-if __name__ == "__main__":
-    from data_pipeline import download_prices, validate_and_clean
-    from signal_generator import run_all_signals
-    from backtester import PairsBacktester
-    from walk_forward import run_walk_forward
-    from spread_model import compute_spread
-    from risk_manager import portfolio_risk_report
+def main(cfg: Config | None = None) -> None:
+    from .backtest import PairsBacktester
+    from .data import load_clean_prices
+    from .metrics import portfolio_risk_report
+    from .signals import run_all_signals
+    from .spread import compute_spread
+    from .walk_forward import run_walk_forward
 
-    cfg = CFG
-    os.makedirs("results", exist_ok=True)
+    cfg = cfg or CFG
+    Path("results").mkdir(exist_ok=True)
 
     print("\n" + "="*60)
     print("  DASHBOARD — Walk-Forward OOS Primary Display")
     print("="*60)
 
-    # Load prices
-    all_tickers = [t for tickers in cfg.sectors.values() for t in tickers]
-    raw_prices  = download_prices(all_tickers, cfg.data.start_date, cfg.data.end_date)
-    prices, _   = validate_and_clean(raw_prices, cfg.data.min_history)
+    prices = load_clean_prices(cfg)
 
     # Load pre-saved IS results from disk (avoids re-running the slow backtester)
     # If files don't exist, run a quick IS backtest to generate spread/signal data
@@ -685,7 +772,8 @@ if __name__ == "__main__":
 
     print("\nBuilding signals for spread chart...")
     signal_data, _, signal_stats_df = run_all_signals(
-        prices, ranked_pairs, cfg.signal, top_n=10
+        prices, ranked_pairs, cfg.signal, top_n=10,
+        coint_pvalue_threshold=cfg.screen.coint_pvalue_threshold,
     )
 
     # Try loading pre-saved IS backtest results; regenerate if missing
@@ -704,6 +792,7 @@ if __name__ == "__main__":
             signal_stats=signal_stats_df,
             spread_quality=spread_quality,
             cfg=cfg.risk,
+            engine_cfg=cfg,
         )
         is_res      = bt.run()
         is_equity   = is_res["equity_curve"]
@@ -719,7 +808,7 @@ if __name__ == "__main__":
     wf_agg       = wf_results.get("aggregate", {})
 
     if wf_agg:
-        print(f"\nWalk-Forward Summary:")
+        print("\nWalk-Forward Summary:")
         print(f"  Profitable folds : {wf_agg['n_folds_profitable']} / {wf_agg['n_folds']}")
         print(f"  Mean OOS Sharpe  : {wf_agg['mean_sharpe']:.3f}")
         print(f"  Mean OOS return  : {wf_agg['mean_return_pct']:+.2f}%")
@@ -732,7 +821,7 @@ if __name__ == "__main__":
         and wf_agg.get("n_folds_profitable", 0) > 0
     )
 
-    if has_oos:
+    if has_oos and wf_equity is not None:
         # OOS equity — Series → DataFrame with "equity" column
         oos_equity_df = wf_equity.rename("equity").to_frame()
 
@@ -810,7 +899,7 @@ if __name__ == "__main__":
         output_path   = "results/dashboard.html",
     )
 
-    print(f"\n" + "="*60)
+    print("\n" + "="*60)
     print(f"  Dashboard saved : {output_path}")
     print(f"  Headline source : {display_label}")
     if has_oos:
@@ -818,4 +907,8 @@ if __name__ == "__main__":
         print(f"  OOS total return: {oos_metrics['total_return_pct']:+.2f}%")
         print(f"  OOS trades      : {n_oos_trades}")
     print("  Open results/dashboard.html in your browser")
+
+
+if __name__ == "__main__":
+    main()
     print("="*60)
