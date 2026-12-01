@@ -27,8 +27,11 @@ NS = 1_000_000_000
 GRID_NS = 100_000_000
 HORIZONS_S = (0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0)
 TIME_BINS = ("all", "q1", "q2", "q3", "q4")
-PRICE_BINS = ("all", "mid<0.1", "0.1-0.25", ">0.25")  # distance of Up mid from 0.5
+PRICE_BINS = ("all", "mid<0.1", "0.1-0.25", ">0.25")  # |Up mid - 0.5| buckets, capped at 0.4
 STALE_NS = 2 * NS
+# Pre-declared restriction: only look at Up mids in [0.1, 0.9], where the book is not pinned
+# against the 0/1 bounds and moves are not truncated.
+MAX_DIST_FROM_HALF = 0.4
 _N = NormalDist()
 
 
@@ -87,7 +90,7 @@ def block_samples(
 
 def _bin_mask(sample: dict[str, NDArray[np.float64]], tbin: str, pbin: str) -> NDArray[np.bool_]:
     frac, dist = sample["frac"], sample["dist"]
-    m = np.ones(len(frac), dtype=bool)
+    m = dist <= MAX_DIST_FROM_HALF
     if tbin != "all":
         q = int(tbin[1]) - 1
         m &= (frac >= q / 4) & (frac < (q + 1) / 4)
@@ -104,11 +107,32 @@ def corr_stats(a: NDArray[np.float64], b: NDArray[np.float64]) -> dict[str, floa
     """Pearson r, regression slope of b on a, t-stat and two-sided p (normal approximation)."""
     n = len(a)
     if n < 30 or a.std() == 0 or b.std() == 0:
-        return {"n": float(n), "r": math.nan, "beta": math.nan, "t": math.nan, "p_two_sided": 1.0}
+        return {
+            "n": float(n),
+            "r": math.nan,
+            "se_r": math.nan,
+            "beta": math.nan,
+            "t": math.nan,
+            "p_two_sided": 1.0,
+            "std_a": math.nan,
+            "move_cents": math.nan,
+        }
     r = float(np.corrcoef(a, b)[0, 1])
     beta = float(np.cov(a, b)[0, 1] / a.var(ddof=1))
     t = r * math.sqrt((n - 2) / max(1e-12, 1 - r * r))
-    return {"n": float(n), "r": r, "beta": beta, "t": t, "p_two_sided": 2 * (1 - _N.cdf(abs(t)))}
+    std_a = float(a.std(ddof=1))
+    return {
+        "n": float(n),
+        "r": r,
+        "se_r": (1 - r * r) / math.sqrt(n - 1),
+        "beta": beta,
+        "t": t,
+        "p_two_sided": 2 * (1 - _N.cdf(abs(t))),
+        "std_a": std_a,
+        # Expected change of the second series, in cents per share, after a one-sigma move of
+        # the first; compare with the 1c minimum tick / typical spread.
+        "move_cents": beta * std_a * 100,
+    }
 
 
 def run_leadlag(

@@ -166,11 +166,15 @@ def load_market_meta(root: Path) -> tuple[dict[str, Market], dict[str, str]]:
 
 
 def load_pm_gaps(root: Path) -> list[tuple[int, int]]:
-    """Intervals (ns) in which the Polymarket websocket was silent for more than the gap limit."""
+    """Intervals (ns) in which the Polymarket websocket was silent for more than the gap limit.
+
+    pm_rest is excluded on purpose: its own "gaps" are just idle time while the websocket is
+    healthy. Windows that did use the REST fallback are flagged by their rest rows instead.
+    """
     gaps = []
     for path in stream_files(root, "health"):
         for rec in iter_lines(path):
-            if rec.get("ev") == "gap" and rec.get("source") in ("pm_ws", "pm_rest"):
+            if rec.get("ev") == "gap" and rec.get("source") == "pm_ws":
                 gaps.append((rec["start_ns"], rec["end_ns"]))
     return gaps
 
