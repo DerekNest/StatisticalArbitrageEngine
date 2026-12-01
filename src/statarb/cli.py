@@ -10,6 +10,7 @@ Command-line entry point: ``statarb <command>``.
     statarb optimize        grid search over entry/exit/stop thresholds
     statarb report          build results/dashboard.html
     statarb live            end-of-day live (paper) trading run
+    statarb export          write dashboard_export/ for the dashboard
 """
 
 from __future__ import annotations
@@ -41,6 +42,9 @@ def main(argv: list[str] | None = None) -> None:
     opt.add_argument("--workers", type=int, default=None)
     sub.add_parser("report")
     sub.add_parser("live")
+    exp = sub.add_parser("export")
+    exp.add_argument("--out", default="dashboard_export", help="output folder")
+    exp.add_argument("--bars", type=int, default=252, help="z-score history bars per pair")
 
     args = parser.parse_args(argv)
 
@@ -82,6 +86,9 @@ def main(argv: list[str] | None = None) -> None:
     elif args.command == "live":
         from .live.trader import run_daily
         run_daily()
+    elif args.command == "export":
+        from .export import main as run_export
+        run_export(out=args.out, bars=args.bars)
 
 
 if __name__ == "__main__":

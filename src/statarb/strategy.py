@@ -182,7 +182,9 @@ def forward_signals(
     )
     if len(fwd) < min_forward_bars:
         return None
-    return generate_signals(fwd, signal_cfg, regimes, min_hold=model.min_hold)
+    sig = generate_signals(fwd, signal_cfg, regimes, min_hold=model.min_hold)
+    sig["regime"] = regimes.reindex(sig.index)
+    return sig
 
 
 def build_forward_signals(
