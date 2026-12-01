@@ -57,6 +57,7 @@ src/statarb/
   metrics.py       Sharpe, Sortino, Calmar, drawdown from an equity curve
   report.py        Interactive Plotly HTML dashboard
   live/            End-of-day execution via Alpaca (trader.py, alpaca.py)
+  export.py        Writes dashboard_export/ for the StatArb dashboard
   cli.py           `statarb <command>` entry point
 tests/             pytest suite (synthetic data, no network)
 scripts/           paper_smoke_test.py — manual check against an Alpaca paper account
@@ -225,9 +226,12 @@ Never commit keys or a `.env` file; `.gitignore` excludes them.
 ```bash
 python scripts/paper_smoke_test.py   # end-to-end check against your paper account (7 checks)
 statarb live                         # end-of-day execution
+statarb export                       # write dashboard_export/ for the dashboard
 ```
 
 Schedule `statarb live` at 3:50pm ET daily. Orders are submitted as market-on-close (MOC). Runtime state (`live_state.json`, `live_ranked_pairs.csv`, `live_logs/`) is written to the working directory and is not tracked by git.
+
+Run `statarb export` after `statarb live` to refresh `dashboard_export/`, the folder the [dashboard](https://github.com/DerekNest/StatisticalArbitrageDashboard) reads (point its `ENGINE_EXPORT_DIR` at it). The export uses the live trader's own pair models, so the dashboard shows exactly the β, z-scores and thresholds being traded.
 
 ---
 

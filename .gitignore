@@ -22,6 +22,9 @@ live_state.json
 live_ranked_pairs.csv
 live_logs/
 
+# Dashboard export (statarb export) — regenerated each run
+dashboard_export/
+
 # Secrets
 .env
 .env.*
