@@ -54,10 +54,10 @@ def trading_day_count():
     return len(cal)
 
 
-def target_weights(pos, equity):
+def target_weights(pos, equity, core=CORE):
     """Stateless: the sleeve refreshes on every 5th NYSE trading day (counted from 2024-01-02);
     on other days current crypto holdings are kept as they are."""
-    w = {"SPY": CORE}
+    w = {"SPY": core}
     n = trading_day_count()
     refresh = n % REBAL_EVERY == 0
     for coin, sym in COINS.items():
@@ -73,11 +73,16 @@ def target_weights(pos, equity):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--execute", action="store_true", help="place PAPER orders (default: dry run)")
+    ap.add_argument("--core", type=float, default=CORE,
+                    help="SPY weight (default 0.75, the frozen live rule). 1.0 = SPY core plus a margin-funded sleeve "
+                         "(research/beat_spy). Must be in [0.75, 1.0].")
     a = ap.parse_args()
+    if not 0.75 <= a.core <= 1.0:
+        ap.error("--core must be between 0.75 and 1.0")
     acct = _req("GET", f"{TRADE_API}/v2/account")
     equity = float(acct["equity"])
     pos = {p["symbol"]: float(p["market_value"]) for p in _req("GET", f"{TRADE_API}/v2/positions")}
-    w, refreshed = target_weights(pos, equity)
+    w, refreshed = target_weights(pos, equity, a.core)
     orders = []
     for sym, wt in w.items():
         key = sym.replace("/", "")
