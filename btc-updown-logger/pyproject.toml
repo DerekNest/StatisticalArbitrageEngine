@@ -1,0 +1,48 @@
+[project]
+name = "btcud"
+version = "0.1.0"
+description = "Read-only logger and paper-analysis tools for Polymarket BTC 5m/15m Up/Down markets"
+requires-python = ">=3.12"
+dependencies = [
+    "aiohttp>=3.9",
+    "websockets>=13",
+    "sortedcontainers>=2.4",
+    "numpy>=1.26",
+    "pandas>=2.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.5", "mypy>=1.10", "pandas-stubs"]
+
+[project.scripts]
+btcud = "btcud.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["reference"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "SIM", "RUF"]
+# ruff format owns line wrapping; long f-strings and docstrings are tolerated.
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+exclude = ["reference/"]
+
+[[tool.mypy.overrides]]
+module = ["sortedcontainers.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
