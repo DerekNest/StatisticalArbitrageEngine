@@ -1,0 +1,136 @@
+{
+ "ibs_wide_trend200": {
+  "params": {
+   "ibs_entry": 0.1,
+   "ibs_exit": 0.8,
+   "universe": "wide"
+  },
+  "metrics": {
+   "sharpe": 0.5763,
+   "cagr": 0.067,
+   "vol": 0.0399,
+   "maxdd": -0.0454,
+   "skew": -0.6076,
+   "kurt": 16.6892,
+   "n": 733,
+   "corr_spy": 0.491,
+   "beta_spy": 0.1222,
+   "alpha_ann": 0.0081
+  },
+  "yearly": {
+   "2024": 0.0705,
+   "2025": 0.0837,
+   "2026": 0.0408
+  }
+ },
+ "cal_turn_of_month": {
+  "params": {
+   "ticker": "SPY",
+   "n_before": 1,
+   "n_after": 2
+  },
+  "metrics": {
+   "sharpe": 0.1792,
+   "cagr": 0.0526,
+   "vol": 0.0576,
+   "maxdd": -0.0904,
+   "skew": -4.1987,
+   "kurt": 62.0359,
+   "n": 733,
+   "corr_spy": 0.3598,
+   "beta_spy": 0.1294,
+   "alpha_ann": -0.0055
+  },
+  "yearly": {
+   "2024": 0.0012,
+   "2025": 0.0269,
+   "2026": 0.1291
+  }
+ },
+ "spy_ts_derisk": {
+  "params": {
+   "off": 0.0,
+   "vrp_gate": 1
+  },
+  "metrics": {
+   "sharpe": 0.4286,
+   "cagr": 0.0879,
+   "vol": 0.1118,
+   "maxdd": -0.0852,
+   "skew": -0.721,
+   "kurt": 6.3071,
+   "n": 733,
+   "corr_spy": 0.6969,
+   "beta_spy": 0.4861,
+   "alpha_ann": -0.0114
+  },
+  "yearly": {
+   "2024": 0.1404,
+   "2025": 0.1381,
+   "2026": -0.0155
+  }
+ },
+ "defensive_lowvol_sectors": {
+  "params": {
+   "lookback": 252,
+   "k": 2
+  },
+  "metrics": {
+   "sharpe": 0.1903,
+   "cagr": 0.0579,
+   "vol": 0.0962,
+   "maxdd": -0.1047,
+   "skew": -0.4305,
+   "kurt": 6.9116,
+   "n": 733,
+   "corr_spy": 0.3554,
+   "beta_spy": 0.2133,
+   "alpha_ann": -0.0077
+  },
+  "yearly": {
+   "2024": 0.0587,
+   "2025": 0.0339,
+   "2026": 0.0762
+  }
+ },
+ "spy_buy_hold": {
+  "params": {},
+  "metrics": {
+   "sharpe": 0.7613,
+   "cagr": 0.164,
+   "vol": 0.1603,
+   "maxdd": -0.1876,
+   "skew": 0.7969,
+   "kurt": 21.911,
+   "n": 733,
+   "corr_spy": 1.0,
+   "beta_spy": 1.0,
+   "alpha_ann": -0.0
+  },
+  "yearly": {
+   "2024": 0.2489,
+   "2025": 0.1772,
+   "2026": 0.0579
+  }
+ },
+ "60_40": {
+  "params": {},
+  "metrics": {
+   "sharpe": 0.6485,
+   "cagr": 0.1078,
+   "vol": 0.0998,
+   "maxdd": -0.1061,
+   "skew": 0.7133,
+   "kurt": 17.6441,
+   "n": 733,
+   "corr_spy": 0.9715,
+   "beta_spy": 0.6051,
+   "alpha_ann": -0.0091
+  },
+  "yearly": {
+   "2024": 0.1424,
+   "2025": 0.1432,
+   "2026": 0.0314
+  }
+ }
+}

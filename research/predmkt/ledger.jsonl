@@ -1,0 +1,8 @@
+{"ts": "2026-11-30T06:06:41.336151+00:00", "variant": "V1 longshot fade (buy NO, YES band chosen in train, entry T-7d)", "family": "longshot", "grid_points": 4, "note": "walk-forward band choice"}
+{"ts": "2026-11-30T06:06:41.400134+00:00", "variant": "V2 favourite buy band (buy favourite, band chosen in train, T-7d)", "family": "favorite", "grid_points": 4, "note": "walk-forward band choice"}
+{"ts": "2026-11-30T06:06:41.436813+00:00", "variant": "V3.1 favourite fixed, buy favourite at T-1d (no fit)", "family": "favorite", "grid_points": 1, "note": "pre-specified horizon"}
+{"ts": "2026-11-30T06:06:41.461271+00:00", "variant": "V3.7 favourite fixed, buy favourite at T-7d (no fit)", "family": "favorite", "grid_points": 1, "note": "pre-specified horizon"}
+{"ts": "2026-11-30T06:06:41.484993+00:00", "variant": "V3.30 favourite fixed, buy favourite at T-30d (no fit)", "family": "favorite", "grid_points": 1, "note": "pre-specified horizon"}
+{"ts": "2026-11-30T06:06:41.508727+00:00", "variant": "V4 fade late move (3d lookback, threshold chosen in train)", "family": "late_move", "grid_points": 3, "note": "walk-forward threshold"}
+{"ts": "2026-11-30T06:07:10.752489+00:00", "variant": "report: fixed V1-V4 rules per test year and cost 1c/2c (sensitivity of the variants above, no new variants)", "family": "all", "grid_points": 0, "note": "descriptive; no selection"}
+{"ts": "2026-11-30T06:07:10.752512+00:00", "variant": "NOTE: first run used a 565-market sample and min_train_n=100; sample expanded to 1052 and min_train_n lowered to 30 because no walk-forward fold had any valid training choice. Same variants.", "family": "meta", "grid_points": 0, "note": "procedural change, disclosed"}

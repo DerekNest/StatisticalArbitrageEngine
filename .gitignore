@@ -28,3 +28,10 @@ dashboard_export/
 # Secrets
 .env
 .env.*
+research/data/
+research/__pycache__/
+research/**/__pycache__/
+research/predmkt/cache/
+research/intraday/data/
+research/paper/paper_log.jsonl
+research/paper/paper_state.json

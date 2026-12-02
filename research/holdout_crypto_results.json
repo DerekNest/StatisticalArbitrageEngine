@@ -1,0 +1,116 @@
+{
+ "search_2016_2023": {
+  "crypto_trend_frozen": {
+   "sharpe": 1.402,
+   "cagr": 0.195,
+   "vol": 0.121,
+   "maxdd": -0.157,
+   "corr_spy": 0.118,
+   "beta_spy": 0.078,
+   "alpha_ann": 0.16,
+   "sortino": 1.76,
+   "calmar": 1.244
+  },
+  "crypto_trend_ensemble": {
+   "sharpe": 1.32,
+   "cagr": 0.17,
+   "vol": 0.112,
+   "maxdd": -0.125,
+   "corr_spy": 0.183,
+   "beta_spy": 0.111,
+   "alpha_ann": 0.134,
+   "sortino": 1.669,
+   "calmar": 1.354
+  },
+  "spy100_plus_crypto_trend": {
+   "sharpe": 1.266,
+   "cagr": 0.326,
+   "vol": 0.232,
+   "maxdd": -0.363,
+   "corr_spy": 0.855,
+   "beta_spy": 1.078,
+   "alpha_ann": 0.159,
+   "sortino": 1.619,
+   "calmar": 0.899
+  },
+  "spy75_plus_crypto_trend": {
+   "sharpe": 1.358,
+   "cagr": 0.297,
+   "vol": 0.194,
+   "maxdd": -0.29,
+   "corr_spy": 0.785,
+   "beta_spy": 0.828,
+   "alpha_ann": 0.16,
+   "sortino": 1.766,
+   "calmar": 1.026
+  },
+  "spy": {
+   "sharpe": 0.679,
+   "cagr": 0.132,
+   "vol": 0.184,
+   "maxdd": -0.337,
+   "corr_spy": 1.0,
+   "beta_spy": 1.0,
+   "alpha_ann": -0.0,
+   "sortino": 0.811,
+   "calmar": 0.39
+  }
+ },
+ "holdout_2024_now": {
+  "crypto_trend_frozen": {
+   "sharpe": 0.791,
+   "cagr": 0.112,
+   "vol": 0.085,
+   "maxdd": -0.082,
+   "corr_spy": 0.213,
+   "beta_spy": 0.113,
+   "alpha_ann": 0.053,
+   "sortino": 1.088,
+   "calmar": 1.359
+  },
+  "crypto_trend_ensemble": {
+   "sharpe": 0.489,
+   "cagr": 0.084,
+   "vol": 0.085,
+   "maxdd": -0.065,
+   "corr_spy": 0.287,
+   "beta_spy": 0.152,
+   "alpha_ann": 0.023,
+   "sortino": 0.689,
+   "calmar": 1.299
+  },
+  "spy100_plus_crypto_trend": {
+   "sharpe": 0.956,
+   "cagr": 0.235,
+   "vol": 0.197,
+   "maxdd": -0.203,
+   "corr_spy": 0.907,
+   "beta_spy": 1.113,
+   "alpha_ann": 0.052,
+   "sortino": 1.293,
+   "calmar": 1.157
+  },
+  "spy75_plus_crypto_trend": {
+   "sharpe": 0.984,
+   "cagr": 0.207,
+   "vol": 0.161,
+   "maxdd": -0.16,
+   "corr_spy": 0.857,
+   "beta_spy": 0.863,
+   "alpha_ann": 0.053,
+   "sortino": 1.349,
+   "calmar": 1.297
+  },
+  "spy": {
+   "sharpe": 0.761,
+   "cagr": 0.164,
+   "vol": 0.16,
+   "maxdd": -0.188,
+   "corr_spy": 1.0,
+   "beta_spy": 1.0,
+   "alpha_ann": -0.0,
+   "sortino": 0.997,
+   "calmar": 0.874
+  }
+ }
+}

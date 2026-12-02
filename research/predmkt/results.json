@@ -1,0 +1,350 @@
+{
+ "V1 longshot NO 5-15c, T-7d | cost=0.01 | years=[2023]": {
+  "n": 36,
+  "roi_per_trade": 0.0257,
+  "roi_se": 0.043,
+  "pnl_per_contract": 0.0239,
+  "win_rate": 0.9444,
+  "mean_price": 0.9106,
+  "capital_per_year_usd": 32.781
+ },
+ "V1 longshot NO 5-15c, T-7d | cost=0.01 | years=[2024]": {
+  "n": 49,
+  "roi_per_trade": 0.0394,
+  "roi_se": 0.0315,
+  "pnl_per_contract": 0.0353,
+  "win_rate": 0.9592,
+  "mean_price": 0.9139,
+  "capital_per_year_usd": 44.7825
+ },
+ "V1 longshot NO 5-15c, T-7d | cost=0.01 | years=[2023, 2024]": {
+  "n": 85,
+  "roi_per_trade": 0.0336,
+  "roi_se": 0.0256,
+  "pnl_per_contract": 0.0304,
+  "win_rate": 0.9529,
+  "mean_price": 0.9125,
+  "capital_per_year_usd": 38.7818
+ },
+ "V1 longshot NO 5-15c, T-7d | cost=0.02 | years=[2023]": {
+  "n": 36,
+  "roi_per_trade": 0.0147,
+  "roi_se": 0.043,
+  "pnl_per_contract": 0.0139,
+  "win_rate": 0.9444,
+  "mean_price": 0.9106,
+  "capital_per_year_usd": 32.781
+ },
+ "V1 longshot NO 5-15c, T-7d | cost=0.02 | years=[2024]": {
+  "n": 49,
+  "roi_per_trade": 0.0285,
+  "roi_se": 0.0315,
+  "pnl_per_contract": 0.0253,
+  "win_rate": 0.9592,
+  "mean_price": 0.9139,
+  "capital_per_year_usd": 44.7825
+ },
+ "V1 longshot NO 5-15c, T-7d | cost=0.02 | years=[2023, 2024]": {
+  "n": 85,
+  "roi_per_trade": 0.0226,
+  "roi_se": 0.0256,
+  "pnl_per_contract": 0.0204,
+  "win_rate": 0.9529,
+  "mean_price": 0.9125,
+  "capital_per_year_usd": 38.7818,
+  "capital_deployed_usd_total": 77.6,
+  "median_market_volume": 62012.6,
+  "share_trades_volume_ge_100k": 0.376,
+  "capacity_1pct_of_volume_usd": 496129.7
+ },
+ "V2 favourite 85-95c, T-7d | cost=0.01 | years=[2023]": {
+  "n": 9,
+  "roi_per_trade": -0.1398,
+  "roi_se": 0.165,
+  "pnl_per_contract": -0.13,
+  "win_rate": 0.7778,
+  "mean_price": 0.8978,
+  "capital_per_year_usd": 8.08
+ },
+ "V2 favourite 85-95c, T-7d | cost=0.01 | years=[2024]": {
+  "n": 15,
+  "roi_per_trade": -0.0387,
+  "roi_se": 0.1023,
+  "pnl_per_contract": -0.033,
+  "win_rate": 0.8667,
+  "mean_price": 0.8897,
+  "capital_per_year_usd": 13.3455
+ },
+ "V2 favourite 85-95c, T-7d | cost=0.01 | years=[2023, 2024]": {
+  "n": 24,
+  "roi_per_trade": -0.0766,
+  "roi_se": 0.0874,
+  "pnl_per_contract": -0.0694,
+  "win_rate": 0.8333,
+  "mean_price": 0.8927,
+  "capital_per_year_usd": 10.7127
+ },
+ "V2 favourite 85-95c, T-7d | cost=0.02 | years=[2023]": {
+  "n": 9,
+  "roi_per_trade": -0.1509,
+  "roi_se": 0.165,
+  "pnl_per_contract": -0.14,
+  "win_rate": 0.7778,
+  "mean_price": 0.8978,
+  "capital_per_year_usd": 8.08
+ },
+ "V2 favourite 85-95c, T-7d | cost=0.02 | years=[2024]": {
+  "n": 15,
+  "roi_per_trade": -0.0499,
+  "roi_se": 0.1023,
+  "pnl_per_contract": -0.043,
+  "win_rate": 0.8667,
+  "mean_price": 0.8897,
+  "capital_per_year_usd": 13.3455
+ },
+ "V2 favourite 85-95c, T-7d | cost=0.02 | years=[2023, 2024]": {
+  "n": 24,
+  "roi_per_trade": -0.0878,
+  "roi_se": 0.0874,
+  "pnl_per_contract": -0.0794,
+  "win_rate": 0.8333,
+  "mean_price": 0.8927,
+  "capital_per_year_usd": 10.7127,
+  "capital_deployed_usd_total": 21.4,
+  "median_market_volume": 106440.262104,
+  "share_trades_volume_ge_100k": 0.542,
+  "capacity_1pct_of_volume_usd": 178896.3
+ },
+ "V3.1 favourite (>50c), T-1d | cost=0.01 | years=[2023]": {
+  "n": 94,
+  "roi_per_trade": -0.1018,
+  "roi_se": 0.0596,
+  "pnl_per_contract": -0.0645,
+  "win_rate": 0.7553,
+  "mean_price": 0.8099,
+  "capital_per_year_usd": 76.1275
+ },
+ "V3.1 favourite (>50c), T-1d | cost=0.01 | years=[2024]": {
+  "n": 92,
+  "roi_per_trade": 0.0693,
+  "roi_se": 0.0443,
+  "pnl_per_contract": 0.0391,
+  "win_rate": 0.913,
+  "mean_price": 0.8639,
+  "capital_per_year_usd": 79.483
+ },
+ "V3.1 favourite (>50c), T-1d | cost=0.01 | years=[2023, 2024]": {
+  "n": 186,
+  "roi_per_trade": -0.0172,
+  "roi_se": 0.0377,
+  "pnl_per_contract": -0.0133,
+  "win_rate": 0.8333,
+  "mean_price": 0.8366,
+  "capital_per_year_usd": 77.8053
+ },
+ "V3.1 favourite (>50c), T-1d | cost=0.02 | years=[2023]": {
+  "n": 94,
+  "roi_per_trade": -0.1149,
+  "roi_se": 0.0596,
+  "pnl_per_contract": -0.0745,
+  "win_rate": 0.7553,
+  "mean_price": 0.8099,
+  "capital_per_year_usd": 76.1275
+ },
+ "V3.1 favourite (>50c), T-1d | cost=0.02 | years=[2024]": {
+  "n": 92,
+  "roi_per_trade": 0.0572,
+  "roi_se": 0.0442,
+  "pnl_per_contract": 0.0291,
+  "win_rate": 0.913,
+  "mean_price": 0.8639,
+  "capital_per_year_usd": 79.483
+ },
+ "V3.1 favourite (>50c), T-1d | cost=0.02 | years=[2023, 2024]": {
+  "n": 186,
+  "roi_per_trade": -0.0298,
+  "roi_se": 0.0377,
+  "pnl_per_contract": -0.0233,
+  "win_rate": 0.8333,
+  "mean_price": 0.8366,
+  "capital_per_year_usd": 77.8053,
+  "capital_deployed_usd_total": 155.6,
+  "median_market_volume": 98911.475,
+  "share_trades_volume_ge_100k": 0.495,
+  "capacity_1pct_of_volume_usd": 18388742.6
+ },
+ "V3.7 favourite (>50c), T-7d | cost=0.01 | years=[2023]": {
+  "n": 76,
+  "roi_per_trade": -0.0898,
+  "roi_se": 0.0682,
+  "pnl_per_contract": -0.0582,
+  "win_rate": 0.75,
+  "mean_price": 0.7982,
+  "capital_per_year_usd": 60.66
+ },
+ "V3.7 favourite (>50c), T-7d | cost=0.01 | years=[2024]": {
+  "n": 107,
+  "roi_per_trade": 0.09,
+  "roi_se": 0.0486,
+  "pnl_per_contract": 0.0547,
+  "win_rate": 0.8785,
+  "mean_price": 0.8138,
+  "capital_per_year_usd": 87.0795
+ },
+ "V3.7 favourite (>50c), T-7d | cost=0.01 | years=[2023, 2024]": {
+  "n": 183,
+  "roi_per_trade": 0.0153,
+  "roi_se": 0.0405,
+  "pnl_per_contract": 0.0078,
+  "win_rate": 0.8251,
+  "mean_price": 0.8073,
+  "capital_per_year_usd": 73.8698
+ },
+ "V3.7 favourite (>50c), T-7d | cost=0.02 | years=[2023]": {
+  "n": 76,
+  "roi_per_trade": -0.103,
+  "roi_se": 0.0682,
+  "pnl_per_contract": -0.0682,
+  "win_rate": 0.75,
+  "mean_price": 0.7982,
+  "capital_per_year_usd": 60.66
+ },
+ "V3.7 favourite (>50c), T-7d | cost=0.02 | years=[2024]": {
+  "n": 107,
+  "roi_per_trade": 0.077,
+  "roi_se": 0.0485,
+  "pnl_per_contract": 0.0447,
+  "win_rate": 0.8785,
+  "mean_price": 0.8138,
+  "capital_per_year_usd": 87.0795
+ },
+ "V3.7 favourite (>50c), T-7d | cost=0.02 | years=[2023, 2024]": {
+  "n": 183,
+  "roi_per_trade": 0.0022,
+  "roi_se": 0.0405,
+  "pnl_per_contract": -0.0022,
+  "win_rate": 0.8251,
+  "mean_price": 0.8073,
+  "capital_per_year_usd": 73.8698,
+  "capital_deployed_usd_total": 147.7,
+  "median_market_volume": 113275.341538,
+  "share_trades_volume_ge_100k": 0.541,
+  "capacity_1pct_of_volume_usd": 19181989.2
+ },
+ "V3.30 favourite (>50c), T-30d | cost=0.01 | years=[2023]": {
+  "n": 52,
+  "roi_per_trade": 0.1319,
+  "roi_se": 0.0728,
+  "pnl_per_contract": 0.0811,
+  "win_rate": 0.8846,
+  "mean_price": 0.7935,
+  "capital_per_year_usd": 41.2615
+ },
+ "V3.30 favourite (>50c), T-30d | cost=0.01 | years=[2024]": {
+  "n": 96,
+  "roi_per_trade": -0.0204,
+  "roi_se": 0.0595,
+  "pnl_per_contract": -0.0107,
+  "win_rate": 0.7812,
+  "mean_price": 0.782,
+  "capital_per_year_usd": 75.071
+ },
+ "V3.30 favourite (>50c), T-30d | cost=0.01 | years=[2023, 2024]": {
+  "n": 148,
+  "roi_per_trade": 0.0331,
+  "roi_se": 0.0465,
+  "pnl_per_contract": 0.0215,
+  "win_rate": 0.8176,
+  "mean_price": 0.786,
+  "capital_per_year_usd": 58.1663
+ },
+ "V3.30 favourite (>50c), T-30d | cost=0.02 | years=[2023]": {
+  "n": 52,
+  "roi_per_trade": 0.1185,
+  "roi_se": 0.0726,
+  "pnl_per_contract": 0.0711,
+  "win_rate": 0.8846,
+  "mean_price": 0.7935,
+  "capital_per_year_usd": 41.2615
+ },
+ "V3.30 favourite (>50c), T-30d | cost=0.02 | years=[2024]": {
+  "n": 96,
+  "roi_per_trade": -0.0338,
+  "roi_se": 0.0595,
+  "pnl_per_contract": -0.0207,
+  "win_rate": 0.7812,
+  "mean_price": 0.782,
+  "capital_per_year_usd": 75.071
+ },
+ "V3.30 favourite (>50c), T-30d | cost=0.02 | years=[2023, 2024]": {
+  "n": 148,
+  "roi_per_trade": 0.0197,
+  "roi_se": 0.0465,
+  "pnl_per_contract": 0.0115,
+  "win_rate": 0.8176,
+  "mean_price": 0.786,
+  "capital_per_year_usd": 58.1663,
+  "capital_deployed_usd_total": 116.3,
+  "median_market_volume": 136771.01191950002,
+  "share_trades_volume_ge_100k": 0.581,
+  "capacity_1pct_of_volume_usd": 3302327.2
+ },
+ "V4 fade 3d move>=10c, T-1d | cost=0.01 | years=[2023]": {
+  "n": 42,
+  "roi_per_trade": 0.5892,
+  "roi_se": 1.1958,
+  "pnl_per_contract": -0.0618,
+  "win_rate": 0.1905,
+  "mean_price": 0.2422,
+  "capital_per_year_usd": 10.174
+ },
+ "V4 fade 3d move>=10c, T-1d | cost=0.01 | years=[2024]": {
+  "n": 42,
+  "roi_per_trade": -0.365,
+  "roi_se": 0.2815,
+  "pnl_per_contract": 0.1126,
+  "win_rate": 0.4048,
+  "mean_price": 0.2822,
+  "capital_per_year_usd": 11.8515
+ },
+ "V4 fade 3d move>=10c, T-1d | cost=0.01 | years=[2023, 2024]": {
+  "n": 84,
+  "roi_per_trade": 0.1121,
+  "roi_se": 0.6128,
+  "pnl_per_contract": 0.0254,
+  "win_rate": 0.2976,
+  "mean_price": 0.2622,
+  "capital_per_year_usd": 11.0128
+ },
+ "V4 fade 3d move>=10c, T-1d | cost=0.02 | years=[2023]": {
+  "n": 42,
+  "roi_per_trade": 0.4169,
+  "roi_se": 1.1915,
+  "pnl_per_contract": -0.0718,
+  "win_rate": 0.1905,
+  "mean_price": 0.2422,
+  "capital_per_year_usd": 10.174
+ },
+ "V4 fade 3d move>=10c, T-1d | cost=0.02 | years=[2024]": {
+  "n": 42,
+  "roi_per_trade": -0.6886,
+  "roi_se": 0.3857,
+  "pnl_per_contract": 0.1026,
+  "win_rate": 0.4048,
+  "mean_price": 0.2822,
+  "capital_per_year_usd": 11.8515
+ },
+ "V4 fade 3d move>=10c, T-1d | cost=0.02 | years=[2023, 2024]": {
+  "n": 84,
+  "roi_per_trade": -0.1359,
+  "roi_se": 0.6254,
+  "pnl_per_contract": 0.0154,
+  "win_rate": 0.2976,
+  "mean_price": 0.2622,
+  "capital_per_year_usd": 11.0128,
+  "capital_deployed_usd_total": 22.0,
+  "median_market_volume": 67783.73000000001,
+  "share_trades_volume_ge_100k": 0.44,
+  "capacity_1pct_of_volume_usd": 3038173.0
+ }
+}
