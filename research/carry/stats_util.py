@@ -9,6 +9,11 @@ from scipy import stats
 
 EULER_GAMMA = 0.5772156649
 
+# Trial accounting for this study (see PREREGISTRATION.md): A 12 (6 circular + 6 amended), B 3, B2 8.
+STUDY_TRIALS = 23
+LEDGER_TRIALS = 440
+PROJECT_TRIALS = STUDY_TRIALS + LEDGER_TRIALS
+
 
 def ann_sharpe(excess: pd.Series, periods_per_year: float) -> float:
     sd = float(excess.std())

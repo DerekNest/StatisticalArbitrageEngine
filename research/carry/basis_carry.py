@@ -19,8 +19,8 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from data import alpaca_cached, tbill_daily_rate, yahoo_cached  # noqa: E402
-from stats_util import deflated_sharpe, ledger_sharpe_variance, mean_t_stat  # noqa: E402
+from market_data import alpaca_cached, tbill_daily_rate, yahoo_cached  # noqa: E402
+from stats_util import PROJECT_TRIALS, STUDY_TRIALS, deflated_sharpe, ledger_sharpe_variance, mean_t_stat  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 SPLITS = {"dev": ("2021-01-01", "2023-12-31"), "holdout": ("2024-01-01", "2026-12-04")}
@@ -77,7 +77,7 @@ def build_cycles(coin: str, entry_lag_days: int = 1) -> pd.DataFrame:
         if len(window) < 10 or window.index[-1] < exp - pd.Timedelta(days=4):
             continue  # incomplete cycle: sample start, data gap, or a cycle still running
         entry_idx = min(entry_lag_days, len(window) - 2)
-        entry, exit_ = window.index[entry_idx], window.index[-1]
+        entry = window.index[entry_idx]
         s0, f0 = float(window.S.iloc[entry_idx]), float(window.F.iloc[entry_idx])
         sig_days = max((exp - window.index[0]).days, 1)
         sig_basis = (float(window.F.iloc[0]) / float(window.S.iloc[0]) - 1) * 365 / sig_days
@@ -191,8 +191,8 @@ def run(split: str, entry_lag_days: int = 1) -> dict:
         kurt = float(st.kurtosis(ex, fisher=False)) if ex is not None and len(ex) > 3 else 3.0
         sr = res["sharpe_cycle"]
         out["dsr"][name] = {
-            "dsr_n6_study_var": deflated_sharpe(sr, res["n_cycles"], 6, max(var_study, 1e-6), skew, kurt, 12),
-            "dsr_n446_ledger_var": deflated_sharpe(sr, res["n_cycles"], 446, var_ledger, skew, kurt, 12),
+            f"dsr_n{STUDY_TRIALS}_study_var": deflated_sharpe(sr, res["n_cycles"], STUDY_TRIALS, max(var_study, 1e-6), skew, kurt, 12),
+            f"dsr_n{PROJECT_TRIALS}_ledger_var": deflated_sharpe(sr, res["n_cycles"], PROJECT_TRIALS, var_ledger, skew, kurt, 12),
         }
     return out
 

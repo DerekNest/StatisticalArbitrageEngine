@@ -99,3 +99,9 @@ Interpretation rule: B2 counts as supporting a generic decay premium only if the
 b = 3% in BOTH windows. These funds are usually harder to borrow than SPXS/SQQQ, so the break-even b is reported
 alongside and is the number to compare with actual borrow quotes. Survivorship: only pairs that still trade are in the
 data, so closed funds are missing (direction of bias unknown; stated, not corrected).
+3. 2026-12-04, candidate B2 (made on development-window output, before any B2 holdout was run): ERX/ERY lost 99.7% of
+   equity in a single day (2020-03-18) after a month of one-way oil moves, and the first simulation then "recovered" from
+   near-zero equity, which no broker would allow. Rule added for every pair: the book is closed when equity falls below
+   30% of its running peak, and the remaining equity then sits in T-bills. A pair that triggers this is a FAIL
+   regardless of its CAGR. Core pairs (SPXL/SPXS, UPRO/SPXU, TQQQ/SQQQ) never came near the trigger; their results are unchanged
+   (their holdout was already run once and is not re-run, only re-derived on dev for a code check).

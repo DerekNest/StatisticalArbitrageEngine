@@ -123,28 +123,28 @@
  },
  "dsr": {
   "BTC_always": {
-   "dsr_n6_study_var": 0.3854879835127499,
-   "dsr_n446_ledger_var": 0.00195445543470898
+   "dsr_n23_study_var": 0.1585989687114368,
+   "dsr_n463_ledger_var": 0.0018634139773282534
   },
   "BTC_gate3": {
-   "dsr_n6_study_var": 0.9667593703983907,
-   "dsr_n446_ledger_var": 0.002622836124542806
+   "dsr_n23_study_var": 0.7158292162799703,
+   "dsr_n463_ledger_var": 0.002414179677047621
   },
   "ETH_always": {
-   "dsr_n6_study_var": 0.5203123164827947,
-   "dsr_n446_ledger_var": 0.00701721003822395
+   "dsr_n23_study_var": 0.26290498393328454,
+   "dsr_n463_ledger_var": 0.006739401061182135
   },
   "ETH_gate3": {
-   "dsr_n6_study_var": 0.9999396575475298,
-   "dsr_n446_ledger_var": 0.33636333495767523
+   "dsr_n23_study_var": 0.9963006769639349,
+   "dsr_n463_ledger_var": 0.32741861755443125
   },
   "BTC+ETH_always": {
-   "dsr_n6_study_var": 0.30934504040041244,
-   "dsr_n446_ledger_var": 0.0005649165817999673
+   "dsr_n23_study_var": 0.10534529694306571,
+   "dsr_n463_ledger_var": 0.0005340308355316995
   },
   "BTC+ETH_gate3": {
-   "dsr_n6_study_var": 0.966845680416699,
-   "dsr_n446_ledger_var": 0.2368024313445708
+   "dsr_n23_study_var": 0.8725449578476888,
+   "dsr_n463_ledger_var": 0.23227661951113454
   }
  }
 }
