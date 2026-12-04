@@ -86,3 +86,16 @@ reason is stated. Nothing is pushed or opened as a PR without derek's approval.
    trials (A is therefore 12 trials, not 6). Total trials for this study: 15.
 2. Mark-to-market carry (using actual expiry-day marks) is reported but is noisier than the ex-ante carry because the
    futures settle at 4 pm London and the spot sample is at 3 pm Central; it is a robustness line, not the pass metric.
+
+## Candidate B2: replication of B on other leveraged pairs (added 2026-12-04, before any B2 return was computed)
+B showed excess return only at low borrow fees and only on three S&P/Nasdaq pairs, which share one underlying driver.
+To tell a generic decay premium from an S&P/Nasdaq accident, the identical rule (monthly reset to 0.5/0.5 short, 5 bp
+slippage, borrow grid {1,3,6,10}%, headline b = 3%) is applied to eight pairs chosen now, by a liquidity and variety
+criterion, not by looking at results: TNA/TZA (Russell 2000), UDOW/SDOW (Dow), SOXL/SOXS (semis), FAS/FAZ (financials),
+TMF/TMV (20y Treasuries), ERX/ERY (energy), YINN/YANG (China large caps), LABU/LABD (biotech). Same development and
+holdout windows as B (each pair uses its own history from launch). 8 more trials: total trials for the study, including
+the 12 for A (6 circular + 6 amended) and 3 for B, is 23.
+Interpretation rule: B2 counts as supporting a generic decay premium only if the median pair has positive excess at
+b = 3% in BOTH windows. These funds are usually harder to borrow than SPXS/SQQQ, so the break-even b is reported
+alongside and is the number to compare with actual borrow quotes. Survivorship: only pairs that still trade are in the
+data, so closed funds are missing (direction of bias unknown; stated, not corrected).
