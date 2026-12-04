@@ -1,0 +1,78 @@
+# Carry candidates: pre-registration (2026-12-04)
+
+Written before any strategy return was computed. Two things were looked at beforehand, both data checks, not returns:
+(1) which hosts are reachable, (2) on the 2021-2023 development window only, which clock time on the spot series best
+matches the Yahoo CME close (correlation of daily returns), plus a one-off print of per-cycle entry basis on that same
+window (this print is development-window data and is allowed under the rules below; it showed a small, noisy basis).
+
+## Why carry
+Directional edges were exhausted in ~440 logged trials (ledger.jsonl) and nothing beat SPY after costs except the
+SPY + BTC/ETH trend allocation (reported, not fresh). A carry premium has an economic reason that does not depend on a
+chart pattern: someone pays for leverage or for a constraint, and frictions (margin, borrow, capital lock-up) keep
+others from arbitraging it away. We test whether that premium is large enough to survive costs at retail scale.
+
+## Data limits (stated up front)
+- Exchange funding-rate and perpetual-basis data (Binance, OKX, Bybit, Deribit, Hyperliquid) are **not reachable** from
+  this environment (proxy refuses the hosts). The most promising crypto carry, perp funding, is therefore **not tested**.
+  It needs those hosts allow-listed.
+- Reachable: Yahoo daily CME futures (`BTC=F` from 2017-12, `ETH=F` from 2021-02), Alpaca spot hourly crypto (from
+  2021-01), Yahoo ETFs, `^IRX` for the cash rate.
+- Yahoo gives a continuous front-month series with no contract label. Contracts are assumed to expire on the last Friday
+  of each month (CME monthly rule) and Yahoo is assumed to roll at expiry; spot is sampled at 15:00 Central, the hour that
+  maximised return correlation with the futures close on 2021-2023.
+- Holding both legs on the same clock is imperfect: residual daily noise of the futures-minus-spot return was 0.7% in
+  development. This inflates measured variance, not the mean. Reported Sharpes are therefore conservative for carry A.
+
+## Splits (fixed now, by dataset)
+| candidate | development (free to look) | holdout (look once, after code is frozen) |
+|-----------|-----------------------------|-------------------------------------------|
+| A: CME basis carry | 2021-01-01 to 2023-12-31 | 2024-01-01 to 2026-12-04 |
+| B: leveraged-ETF pair short | 2010-01-01 to 2023-12-31 | 2024-01-01 to 2026-12-04 |
+
+Both datasets are new to this project. The project-wide equity/crypto price holdouts were spent on 2026-11-30, so the
+2024+ window here is **fresh for these specific series and rules but not fresh for market regime knowledge**: we already
+know SPY and BTC rose in 2024-2026. A hedged carry is nearly direction-neutral, which limits that contamination, but not to
+zero. The only fully clean test is forward paper trading.
+
+## Candidate A: CME bitcoin/ether futures basis carry (cash-and-carry)
+Economic reason: leveraged longs pay a premium to hold futures instead of spot; the arbitrage needs spot inventory,
+futures margin and a monthly roll, so spreads can persist above cash.
+Rule (no fitted parameter): long spot, short the front-month CME future, entered on the first CME trading day after each
+expiry and held to expiry (cash-settled), then rolled. Realised carry per cycle = F0 / S0 - 1 (convergence at expiry
+assumed; a mark-to-market check with the actual expiry-day marks is reported as robustness).
+Variants, 6 trials in total:
+- Coins: BTC, ETH, 50/50 BTC+ETH.
+- Entry rule: always-on, or only when the annualised basis minus the T-bill rate is at least 3% (one fixed threshold, not
+  searched). Otherwise cash at the T-bill rate.
+Frictions: futures 3.5 bp per side applied once per roll (entry; expiry is cash-settled), spot 10 bp per side applied once
+at the start and end of each continuous holding spell, capital base 1.35 (spot 1.0 plus 0.35 futures margin buffer held
+in T-bills; margin buffer is not scaled when it would be insufficient, flagged as a risk), no borrow.
+Reported per cycle: net excess return over T-bills on capital, annualised; hit rate; per-cycle Sharpe; yearly table.
+Pass rule on the holdout: net excess over T-bills >= 2%/yr on capital **and** hit rate >= 65% of cycles **and** 2024-2026
+subperiod positive in at least 2 of 3 calendar years. Pass means "a small real premium", **not** "beats SPY": at a basis
+of a few percent this sleeve cannot reach the 12% goal alone, and we say so regardless of outcome.
+
+## Candidate B: leveraged-ETF volatility-decay harvest (short both legs of a bull/bear pair)
+Economic reason: daily-reset leveraged funds lose roughly L(L-1)/2 times variance per year to compounding, in both
+directions, and charge fees and financing; the short seller who holds both legs collects that and pays borrow. Hard-to-
+borrow fees and the tail of a gap move are the frictions that keep it from being free.
+Rule (fixed, no fitted parameter): at the first trading day of each month set short weight 0.5 in the bull fund and 0.5 in
+the bear fund (gross 1.0, net about 0); weights then drift until the next rebalance. Short proceeds earn the T-bill rate
+minus a borrow fee b applied to short notional. Slippage 5 bp per side on each rebalance trade. Three pairs, 3 trials:
+SPXL/SPXS, UPRO/SPXU, TQQQ/SQQQ (each pair uses its own history from launch; pairs are reported separately and as an
+equal-weight average).
+b is **not** observable here (no borrow-fee feed). Results are reported on the fixed grid b in {1%, 3%, 6%, 10%} per
+year, which is a sensitivity table, not a tuning grid; the headline uses b = 3%, chosen now. The break-even b at which net
+excess return over cash hits zero is also reported.
+Pass rule on the holdout at b = 3%: net excess over cash >= 3%/yr **and** max drawdown no worse than SPY's over the same
+window **and** no single month worse than -15%. Left-tail checks (worst month, worst day, drawdown) are reported
+regardless, because a short position in leveraged funds can lose far more than it can win in a gap.
+
+## Trial accounting
+Candidate A: 6 trials. Candidate B: 3 trials. Prior ledger: 440. Deflated Sharpe is reported for N = 9 (this study) and
+N = 449 (whole project). A carry premium that has a stated economic reason is judged mainly on the first, but if it only
+clears the first the verdict is "plausible, not proven".
+
+## Decision rule
+Each candidate is "advanced to forward paper testing" only if it passes its holdout rule; otherwise it is scrapped and the
+reason is stated. Nothing is pushed or opened as a PR without derek's approval.
