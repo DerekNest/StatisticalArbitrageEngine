@@ -76,3 +76,13 @@ clears the first the verdict is "plausible, not proven".
 ## Decision rule
 Each candidate is "advanced to forward paper testing" only if it passes its holdout rule; otherwise it is scrapped and the
 reason is stated. Nothing is pushed or opened as a PR without derek's approval.
+
+## Amendments (dated; each made on development data before the corresponding holdout was run)
+1. 2026-12-04, candidate A: first implementation read the entry signal and executed on the same day's marks. On
+   development data the gated variants showed a 100% hit rate, which is circular: the futures and spot marks are about an
+   hour apart, so the measured basis has independent daily timing noise, and gating on it then crediting it as profit selects
+   noise. Fix: the signal is read on the first trading day after expiry and the trade executes on the next trading day.
+   The circular first run is kept in `dev_notes/results_basis_dev_circular_lag0.json` and its 6 variants are counted as
+   trials (A is therefore 12 trials, not 6). Total trials for this study: 15.
+2. Mark-to-market carry (using actual expiry-day marks) is reported but is noisier than the ex-ante carry because the
+   futures settle at 4 pm London and the spot sample is at 3 pm Central; it is a robustness line, not the pass metric.
