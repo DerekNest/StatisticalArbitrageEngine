@@ -37,7 +37,7 @@ Excess return over T-bills, net of costs, on capital = spot 1.0 + 0.35 margin bu
   very smooth, but the economic size is what matters here, not the statistical significance.
 - Data caveat: futures (Yahoo, settle) and spot (Alpaca hourly, 15:00 Central) are not perfectly synchronous. Daily noise of
   0.7% in the futures-minus-spot return adds variance but no mean. The mark-to-market-at-expiry check (robustness only) is
-  noisier and averages about -0.5% to +0.4%/yr on the always-on variants: it does not contradict a 0 to 2% premium.
+  noisier and ranges from -1.4% to +0.4%/yr on the always-on holdout variants: it does not contradict a 0 to 2% premium.
 - Process note: the first implementation gated and credited the same noisy entry-day basis, giving a spurious 100% hit rate;
   it was caught on development data and fixed with a one-day signal lag (amendment 1). Both runs count as trials.
 
