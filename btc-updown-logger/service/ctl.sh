@@ -5,6 +5,7 @@
 # you run `install-login`.
 #
 #   service/ctl.sh start | stop | restart | status | logs | install-login | uninstall-login
+#   service/ctl.sh paperlog-start | paperlog-stop   (outcome-free forward signal log, every 15 min)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -41,7 +42,42 @@ write_plist() {
 PLISTEOF
 }
 
+PL_LABEL="local.btcud.paperlog"
+PL_PLIST="$ROOT/service/$PL_LABEL.plist"
+
+write_paperlog_plist() {
+  mkdir -p "$LOGDIR"
+  cat > "$PL_PLIST" <<PLISTEOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$PL_LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$ROOT/.venv/bin/python</string><string>-m</string><string>btcud</string>
+    <string>paper-log</string><string>--hours</string><string>6</string>
+  </array>
+  <key>WorkingDirectory</key><string>$ROOT</string>
+  <key>StartInterval</key><integer>900</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>$LOGDIR/paperlog.out.log</string>
+  <key>StandardErrorPath</key><string>$LOGDIR/paperlog.err.log</string>
+</dict>
+</plist>
+PLISTEOF
+}
+
 case "${1:-status}" in
+  paperlog-start)
+    write_paperlog_plist
+    launchctl bootout "$DOMAIN/$PL_LABEL" 2>/dev/null || true
+    launchctl bootstrap "$DOMAIN" "$PL_PLIST"
+    echo "started $PL_LABEL (runs now and every 15 minutes; log: results/signal_forward.jsonl)"
+    ;;
+  paperlog-stop)
+    launchctl bootout "$DOMAIN/$PL_LABEL" && echo "stopped $PL_LABEL"
+    ;;
   start)
     write_plist
     launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
@@ -73,7 +109,7 @@ case "${1:-status}" in
     rm -f "$LOGIN_PLIST" && echo "removed $LOGIN_PLIST"
     ;;
   *)
-    echo "usage: $0 start|stop|restart|status|logs|install-login|uninstall-login" >&2
+    echo "usage: $0 start|stop|restart|status|logs|install-login|uninstall-login|paperlog-start|paperlog-stop" >&2
     exit 2
     ;;
 esac

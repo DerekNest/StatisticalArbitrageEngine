@@ -57,16 +57,39 @@ btcud build-cache                    # one streaming pass: raw pm -> per-window 
 btcud leadlag --dev                  # exchange mid vs Polymarket Up mid at 0.1-10 s, by time and price level
 btcud maker --dev                    # paper passive maker ladder grid, corrected significance table
 btcud report                         # table of every variant ever logged with Holm p and deflated Sharpe
-btcud holdout --ids <id1>,<id2>      # ONE-TIME evaluation of finalists on the locked holdout days
+btcud holdout --ids <id1>,<id2>      # ONE-TIME evaluation of finalists on the locked holdout
 ```
 
-* Day-level chronological split: the last 20% of days (at least one, needs >= 5 days) are the holdout;
-  no command except `holdout` reads them. `--dev` instead uses the first 80% of windows (any
-  number of days), logs to `variants_dev.jsonl`, and is for plumbing checks only.
+* **Holdout rule (changed Dec 2 2026, from whole days to windows).** Each 5m/15m window is one
+  independent outcome and the data arrive at ~16 clean windows per hour, so requiring 5 whole UTC
+  days (the old rule) only delayed the test, and the Mac sleeps whenever the lid closes. The default
+  split is now chronological by window: the **last 20% of clean windows** (complete, resolved, not
+  degraded; 5m and 15m together) are the locked holdout, and search windows must end at least
+  **1 hour before the first holdout window starts**, so nothing straddles the cut. It needs
+  **>= 400 clean windows with >= 60 in the holdout** before it will run (a floor for the test to be
+  worth running, not a claim of power). `btcud report` prints whether that is met and roughly how
+  many more clean hours are needed. `--split days` keeps the stricter whole-day rule (last
+  ceil(20%) of days, needs >= 5 days).
+* No command except `holdout` ever reads holdout windows; `--dev` uses the first 80% of windows (no
+  minimum, logged separately in `variants_dev.jsonl`) and is for plumbing checks only. `holdout`
+  writes `results/holdout.lock.json` (finalists, cut time and window slugs) **before** evaluating
+  and refuses to run a second time; deleting the lock voids the holdout.
 * Every evaluated variant (`results/variants.jsonl`) counts as a trial: Holm-adjusted p-values over the
   whole logged family, and a deflated Sharpe ratio using the Sharpe variance across all trials.
-* `holdout` writes `results/holdout.lock.json` first and refuses to run again.
 * Maker fills are conservative: full queue ahead at placement, only executed trades advance it,
   trades strictly through the price or a crossed book fill us, post-only rejection if marketable,
   maker fee 0, taker fee from the market's `feeSchedule` (`rate * (p (1-p))^exponent`).
 * Lead-lag uses local receive times, so measured leads include each feed's own network latency.
+
+## Signal strategy (paper): `btcud signal`
+
+A frozen rule in `spec/signal_v1.json` (hash in `spec/signal_v1.sha256`, pinned by a test): after a
+$\ge 2\sigma$ Coinbase mid move over 2 s ($\sigma$ = trailing std of non-overlapping 2 s log returns
+over the previous 30 min, the current return excluded), buy the favored Polymarket token at its best
+ask 250 ms later (size capped by the displayed ask, 5 shares), pay the taker fee
+$0.05\,p(1-p)$ per share, hold to resolution. 5m windows only, one entry per window, Up mid in
+$[0.1, 0.9]$. `btcud signal [--dev]` evaluates the primary rule plus latency 0.5 s and 1.0 s as
+three logged trials of family `signal`. `btcud report --family signal` prints the corrected table;
+`btcud holdout --family signal --ids <id>` runs a finalist once on the locked holdout.
+Complexity per window: $O(G)$ time and space in the number of 100 ms grid points $G$.
+Editing the spec requires a new `signal_v2`; the test fails otherwise.

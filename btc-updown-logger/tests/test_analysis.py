@@ -152,9 +152,9 @@ def test_split_and_holdout_lock(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         split_days(days[:3])
     lock = HoldoutLock(tmp_path)
-    lock.acquire(["a"], hold)
+    lock.acquire(["a"], {"days": hold})
     with pytest.raises(RuntimeError):
-        lock.acquire(["a"], hold)
+        lock.acquire(["a"], {"days": hold})
 
 
 def test_variant_log_counts_unique_trials(tmp_path: Path) -> None:

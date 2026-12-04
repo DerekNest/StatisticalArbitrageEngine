@@ -10,12 +10,22 @@ import hashlib
 import json
 import math
 import time
-from dataclasses import asdict, is_dataclass
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass, is_dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 HOLDOUT_FRACTION = 0.2
 MIN_DAYS_FOR_SPLIT = 5
+# Window-level split (default). Clean windows are complete, resolved and not degraded.
+# The holdout is the last 20% of them in time; search windows must end at least PURGE_SECONDS
+# before the first holdout window starts, so nothing straddles the cut and quote-level
+# autocorrelation cannot leak across it.
+PURGE_SECONDS = 3600
+# Minimum clean windows (5m and 15m together) before a holdout may be run. This is a floor for
+# the test to be worth running, not a claim of statistical power.
+MIN_CLEAN_WINDOWS = 400
+MIN_HOLDOUT_WINDOWS = 60
 
 
 def variant_id(family: str, params: Any) -> str:
@@ -38,6 +48,79 @@ def split_days(days: list[str]) -> tuple[list[str], list[str]]:
         )
     n_hold = max(1, math.ceil(len(days) * HOLDOUT_FRACTION))
     return days[:-n_hold], days[-n_hold:]
+
+
+class _Window(Protocol):
+    start: int
+    end: int
+    degraded: bool
+    winner: str | None
+
+
+class InsufficientDataError(ValueError):
+    """Raised when there are too few clean windows to define a holdout."""
+
+
+@dataclass(frozen=True)
+class WindowSplit[W: _Window]:
+    search: list[W]
+    holdout: list[W]
+    cut_start: int  # first holdout window starts at or after this unix second
+    search_end_limit: int  # search windows end at or before this unix second
+    n_clean: int
+
+
+def clean_windows[W: _Window](windows: Sequence[W]) -> list[W]:
+    """Complete, resolved, non-degraded windows in time order."""
+    return sorted(
+        (w for w in windows if not w.degraded and w.winner), key=lambda w: (w.start, w.end)
+    )
+
+
+def readiness[W: _Window](windows: Sequence[W]) -> dict[str, Any]:
+    """Can the window-level holdout run yet, and if not, roughly how long until it can?"""
+    clean = clean_windows(windows)
+    n = len(clean)
+    n_hold = math.ceil(n * HOLDOUT_FRACTION) if n else 0
+    span_h = (clean[-1].end - clean[0].start) / 3600 if n > 1 else 0.0
+    # Clean windows accrue at this rate per wall-clock hour (sleep gaps lower it).
+    rate = n / span_h if span_h > 0 else 0.0
+    missing = max(0, MIN_CLEAN_WINDOWS - n)
+    return {
+        "n_clean": n,
+        "needed": MIN_CLEAN_WINDOWS,
+        "n_holdout_now": n_hold,
+        "min_holdout": MIN_HOLDOUT_WINDOWS,
+        "ready": n >= MIN_CLEAN_WINDOWS and n_hold >= MIN_HOLDOUT_WINDOWS,
+        "est_hours_to_ready": round(missing / rate, 1) if missing and rate else 0.0,
+    }
+
+
+def split_windows[W: _Window](windows: Sequence[W]) -> WindowSplit[W]:
+    """Chronological window-level split: last 20% of clean windows are the locked holdout.
+
+    Search windows are those ending at least PURGE_SECONDS before the first holdout window
+    starts; windows inside the purge gap belong to neither set. Recomputed from the data present,
+    so the holdout always lies after every search window. Raises InsufficientDataError below the floor.
+    """
+    info = readiness(windows)
+    if not info["ready"]:
+        raise InsufficientDataError(
+            f"{info['n_clean']} clean windows, need {info['needed']} (and >= {info['min_holdout']} "
+            f"in the holdout) before the holdout can run; about {info['est_hours_to_ready']} more "
+            "hours at the current clean-window rate. Use --dev for exploratory runs."
+        )
+    clean = clean_windows(windows)
+    n_hold = math.ceil(len(clean) * HOLDOUT_FRACTION)
+    cut_start = clean[len(clean) - n_hold].start
+    limit = cut_start - PURGE_SECONDS
+    return WindowSplit(
+        search=[w for w in clean if w.end <= limit],
+        holdout=[w for w in clean if w.start >= cut_start],
+        cut_start=cut_start,
+        search_end_limit=limit,
+        n_clean=len(clean),
+    )
 
 
 class VariantLog:
@@ -88,11 +171,13 @@ class HoldoutLock:
     def used(self) -> bool:
         return self.path.exists()
 
-    def acquire(self, finalists: list[str], days: list[str]) -> None:
+    def acquire(self, finalists: list[str], scope: dict[str, Any]) -> None:
         if self.used:
             raise RuntimeError(
                 f"holdout already evaluated ({self.path}); it can only be touched once. "
                 "Deleting the lock voids the holdout as an out-of-sample test."
             )
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps({"ts": time.time(), "finalists": finalists, "days": days}))
+        self.path.write_text(
+            json.dumps({"ts": time.time(), "finalists": finalists, **scope}, default=float)
+        )
