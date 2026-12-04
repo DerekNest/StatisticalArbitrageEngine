@@ -1,0 +1,34 @@
+{
+  "name": "signal_v1",
+  "frozen_on": "2026-12-04",
+  "status": "frozen before any signal result was computed on any data; do not edit, create signal_v2 instead",
+  "params": {
+    "kind": "5m",
+    "venue": "cb:BTC-USD",
+    "lookback_s": 2.0,
+    "threshold_sigma": 2.0,
+    "sigma_window_s": 1800.0,
+    "latency_s": 0.25,
+    "size": 5.0,
+    "min_mid": 0.1,
+    "max_mid": 0.9,
+    "no_entry_last_s": 15.0
+  },
+  "extra_trials": [
+    {"latency_s": 0.5},
+    {"latency_s": 1.0}
+  ],
+  "rules": [
+    "5m windows only; paper only, nothing is ever sent to an exchange.",
+    "Signal venue is Coinbase BTC-USD, mid = (best bid + best ask) / 2, sampled on a 100 ms grid (last quote at or before the grid time, NaN if older than 2 s).",
+    "Trigger at grid time t when |log mid(t) - log mid(t - 2 s)| >= 2 sigma(t) and t - 2 s is inside the window and t is at least 15 s before the window end.",
+    "sigma(t) = sample standard deviation of the non-overlapping 2 s log returns ending at t-2 s, t-4 s, ... over the 1800 s before t (up to 900 returns, at least 300 finite required, otherwise no trigger). The current return is excluded from its own sigma. Only data at or before t is used.",
+    "A trigger counts only if the Polymarket Up mid at t is within [0.1, 0.9]. The first such trigger in the window is the only entry the window can have; if its order cannot be filled (no ask, ask >= 1, or displayed ask size < 1 share) the window stays flat and no later trigger is tried.",
+    "Direction: exchange move up buys the Up token, down buys the Down token.",
+    "Fill: the best ask of the chosen token as it stood at t + latency (primary latency 250 ms). Quantity = min(5 shares, displayed size at that ask). The 5 share cap is a paper position size only; all headline statistics are per share. No price impact beyond the displayed size, no partial walk of the book.",
+    "Taker fee per share = rate * (p (1 - p))^exponent with the market's own feeSchedule; if a market has none, the default rate 0.05 and exponent 1 is used.",
+    "Hold to resolution: payoff is 1 per share if the chosen side wins, else 0. Net P&L per share = payoff - ask - fee.",
+    "Variants: the primary rule above plus latency 0.5 s and 1.0 s as extra, untuned trials. Nothing else is tuned. Every one is logged to the variant log as a trial of family 'signal'.",
+    "Search data only until a finalist is named. The locked holdout is run once, for this rule or nothing."
+  ]
+}

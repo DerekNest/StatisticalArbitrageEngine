@@ -1,0 +1,28 @@
+{
+  "name": "signal_v1_fills",
+  "frozen_on": "2026-12-04",
+  "status": "frozen before any pessimistic-fill result was computed; spec/signal_v1.json is unchanged and still defines the rule",
+  "assumptions": {
+    "order_rtt_s": [0.15, 0.30],
+    "order_rtt_basis": "stated assumption: signing plus a warm HTTPS round trip to the Polymarket CLOB; a measured warm GET /time from this Mac took a median 126 ms (p95 152 ms) on 2026-12-04, a real order adds signing and matching, hence 150-300 ms",
+    "pm_feed_delay_s": 0.056,
+    "pm_feed_delay_basis": "median of (rx - ets) over Polymarket websocket events around the 382 dev signals (NTP offset taken as 0; true offset was between -6 and +78 ms)",
+    "effective_latency_rule": "order lands at server time = our Coinbase receive time + RTT; the book state at that server time reaches our rx-keyed series about one feed delay later, so effective latency = RTT + feed delay, rounded to 0.20 s and 0.35 s"
+  },
+  "variants": [
+    {"name": "competitor_250ms", "latency_s": 0.25, "mode": "competitor", "window_s": 0.25},
+    {"name": "competitor_500ms", "latency_s": 0.25, "mode": "competitor", "window_s": 0.5},
+    {"name": "competitor_1000ms", "latency_s": 0.25, "mode": "competitor", "window_s": 1.0},
+    {"name": "queue_250ms", "latency_s": 0.25, "mode": "queue", "window_s": 0.0},
+    {"name": "real_lat_0.20s", "latency_s": 0.20, "mode": "displayed", "window_s": 0.0},
+    {"name": "real_lat_0.35s", "latency_s": 0.35, "mode": "displayed", "window_s": 0.0},
+    {"name": "real_0.35s_competitor_250ms", "latency_s": 0.35, "mode": "competitor", "window_s": 0.25},
+    {"name": "real_0.35s_queue", "latency_s": 0.35, "mode": "queue", "window_s": 0.0},
+    {"name": "real_0.35s_competitor_500ms", "latency_s": 0.35, "mode": "competitor", "window_s": 0.5}
+  ],
+  "fill_models": {
+    "displayed": "fills at the ask shown at t + latency (the original rule)",
+    "competitor": "fills only if that ask level never shrinks and nothing trades at its price during the window after t + latency; size increases are tolerated; failure leaves the window flat with no second try",
+    "queue": "size = what remains of the level shown at the signal after trades at its price between the signal and t + latency, capped by the size shown at t + latency"
+  }
+}
