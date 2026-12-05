@@ -105,3 +105,36 @@ data, so closed funds are missing (direction of bias unknown; stated, not correc
    30% of its running peak, and the remaining equity then sits in T-bills. A pair that triggers this is a FAIL
    regardless of its CAGR. Core pairs (SPXL/SPXS, UPRO/SPXU, TQQQ/SQQQ) never came near the trigger; their results are unchanged
    (their holdout was already run once and is not re-run, only re-derived on dev for a code check).
+
+## Candidate C: perpetual-futures funding carry (added 2026-12-05, before any funding return was computed)
+Added after derek approved allow-listing the exchange hosts. Reachable: Deribit (hourly funding and index price since 2018,
+plus hourly perpetual closes) and Hyperliquid (hourly funding since 2023-05). Bybit and Binance refuse US requests; OKX keeps
+only about 3 months of funding history, so none of the three is used.
+Only data-sanity checks (row counts, gaps, units) are allowed on the holdout window before the code is frozen.
+
+Economic reason: leveraged speculators pay a periodic fee to hold long perpetual exposure; the arbitrage needs spot inventory,
+margin and venue risk, so the fee can stay above bills. Perpetual funding is the largest crypto carry observed historically.
+
+Rule (no fitted parameter): per coin (BTC, ETH), hold 1.0 notional long spot (index) and 1.0 short the perpetual,
+rebalanced daily to equal notionals, collecting hourly funding paid by longs to shorts.
+Daily P&L on notional 1 = (S1/S0 - 1) - (F1/F0 - 1) + sum of hourly funding over the day, with S the venue index price
+and F the perpetual's hourly close at the same hour. Decisions at 00:00 UTC use only earlier data.
+Variants, 6 trials per venue:
+- Coins: BTC, ETH, 50/50.
+- Entry rule: always-on, or on only while the trailing 7-day mean funding rate, annualised, exceeds the T-bill rate by at
+  least 2% (one fixed threshold); otherwise flat in bills.
+Frictions: perpetual taker 5 bp per side (Deribit; 4.5 bp Hyperliquid), spot 25 bp per side, charged when a spell opens and
+when it closes (60 bp per round trip), plus 5 bp times the absolute daily spot move for the daily re-hedge. Capital base 1.25
+(spot 1.0 plus 0.25 margin buffer). Conservative interest convention: neither the spot nor the buffer earns anything at the
+exchange, so excess return over bills = net carry / 1.25 - T-bill rate while on, and 0 while flat.
+Splits: development from the first common data date to 2022-12-31 (includes 2021 high funding and the 2022 bear market);
+holdout 2023-01-01 to the latest data, run once after the code is frozen. Hyperliquid, whose history starts 2023-05, is run
+once on its own full window as a second-venue replication of the same six variants (it lies inside the Deribit holdout, so
+it is a venue check, not a new window). Trials: 6 (Deribit dev) + 6 (Hyperliquid) = 12; study total 35; project total 475.
+Pass rule on the Deribit holdout: net excess over bills >= 3%/yr, daily-excess Sharpe >= 1, worst peak-to-trough in the
+strategy's own equity no worse than -10%, and positive excess in at least 3 of the 4 calendar years 2023-2026.
+Reported regardless: worst day, tracking error of the hedge, share of funding paid by the longs, and the share of total carry
+earned in the best calendar year.
+Unpriced risks stated now: venue failure (FTX 2022), liquidation of the short when the buffer is too small after a sharp rally,
+and legal access: Deribit and Hyperliquid do not serve US persons, so this measures the premium, not an executable plan for
+derek. A US-legal route (for example CME futures, which candidate A already measured) has much lower carry.
