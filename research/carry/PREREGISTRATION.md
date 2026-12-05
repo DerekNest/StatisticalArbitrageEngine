@@ -138,3 +138,9 @@ earned in the best calendar year.
 Unpriced risks stated now: venue failure (FTX 2022), liquidation of the short when the buffer is too small after a sharp rally,
 and legal access: Deribit and Hyperliquid do not serve US persons, so this measures the premium, not an executable plan for
 derek. A US-legal route (for example CME futures, which candidate A already measured) has much lower carry.
+4. 2026-12-05, candidate C, made before any funding return was computed: Hyperliquid returns only its latest 5000 hourly
+   candles, so its perpetual price series covers about seven months, not 2023-05 onward. For the Hyperliquid replication the
+   perpetual-minus-spot price component is therefore set to zero and only funding, trading costs and the re-hedge fee are
+   modelled (spot from Alpaca hourly). It replicates the funding premium, not the full hedged P&L. Deribit uses the full
+   price component. Two further timing conventions fixed in code before running: an hourly row covers the interval ending
+   at its stamp, and the day-D gate signal is the trailing 7-day mean at the 00:00 stamp of D.
