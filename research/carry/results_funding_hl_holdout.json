@@ -1,0 +1,176 @@
+{
+ "venue": "hl",
+ "split": "holdout",
+ "variants": {
+  "BTC_always": {
+   "label": "BTC_always",
+   "venue": "hl",
+   "days": 1276,
+   "years": 3.5,
+   "share_days_on": 1.0,
+   "excess_ann": 0.05628425589138108,
+   "sharpe": 7.139859716418761,
+   "own_maxdd": -0.00979868858112154,
+   "worst_day_net": -0.002768113541108848,
+   "hedge_te_ann": 0.0,
+   "funding_ann_gross": 0.14110859372296236,
+   "by_year_excess": {
+    "2023": 0.037606924718649896,
+    "2024": 0.13083915127146348,
+    "2025": 0.03374148964222269,
+    "2026": -0.005423975173699748
+   },
+   "best_year_share_of_carry": 0.5137841393480455,
+   "positive_years": 3,
+   "n_years": 4,
+   "skew": 2.6762821248854713,
+   "kurt": 23.855335917086283
+  },
+  "ETH_always": {
+   "label": "ETH_always",
+   "venue": "hl",
+   "days": 1276,
+   "years": 3.5,
+   "share_days_on": 1.0,
+   "excess_ann": 0.05256992176875856,
+   "sharpe": 6.908155324488971,
+   "own_maxdd": -0.004643178566884565,
+   "worst_day_net": -0.002745170294445362,
+   "hedge_te_ann": 0.0,
+   "funding_ann_gross": 0.14105525635305644,
+   "by_year_excess": {
+    "2023": 0.06891905521084025,
+    "2024": 0.11138303138942701,
+    "2025": 0.010060913420723874,
+    "2026": -0.006584314604728308
+   },
+   "best_year_share_of_carry": 0.47600109263174106,
+   "positive_years": 3,
+   "n_years": 4,
+   "skew": 1.5970994841997601,
+   "kurt": 8.862822245114629
+  },
+  "BTC+ETH_always": {
+   "label": "BTC+ETH_always",
+   "venue": "hl",
+   "days": 1276,
+   "years": 3.5,
+   "share_days_on": 1.0,
+   "excess_ann": 0.05442708883006983,
+   "sharpe": 7.528151685964633,
+   "own_maxdd": -0.00473231151631337,
+   "worst_day_net": -0.002756641917777105,
+   "hedge_te_ann": 0.0,
+   "funding_ann_gross": 0.14108192503800943,
+   "by_year_excess": {
+    "2023": 0.05326298996474507,
+    "2024": 0.12111109133044524,
+    "2025": 0.021901201531473284,
+    "2026": -0.006004144889214028
+   },
+   "best_year_share_of_carry": 0.4952482708759835,
+   "positive_years": 3,
+   "n_years": 4,
+   "skew": 1.9472135905277272,
+   "kurt": 14.028557810233563
+  },
+  "BTC_gate2": {
+   "label": "BTC_gate2",
+   "venue": "hl",
+   "days": 1276,
+   "years": 3.5,
+   "share_days_on": 0.7617554858934169,
+   "excess_ann": 0.035079299144540395,
+   "sharpe": 3.06571106527329,
+   "own_maxdd": -0.0145212052047331,
+   "worst_day_net": -0.0031011690394237685,
+   "hedge_te_ann": 0.0,
+   "funding_ann_gross": 0.14110859372296236,
+   "by_year_excess": {
+    "2023": 0.044473663956301396,
+    "2024": 0.11701329740159598,
+    "2025": 0.002733067282960614,
+    "2026": -0.04158664313830031
+   },
+   "best_year_share_of_carry": 0.6768736618663083,
+   "positive_years": 3,
+   "n_years": 4,
+   "skew": -1.2291349833154694,
+   "kurt": 14.979265471838785
+  },
+  "ETH_gate2": {
+   "label": "ETH_gate2",
+   "venue": "hl",
+   "days": 1276,
+   "years": 3.5,
+   "share_days_on": 0.713166144200627,
+   "excess_ann": 0.016045590105680865,
+   "sharpe": 1.264760687219314,
+   "own_maxdd": -0.010973103510137472,
+   "worst_day_net": -0.0030448327656277946,
+   "hedge_te_ann": 0.0,
+   "funding_ann_gross": 0.14105525635305644,
+   "by_year_excess": {
+    "2023": 0.04809333793579033,
+    "2024": 0.08036596757963535,
+    "2025": -0.025200934666972614,
+    "2026": -0.047164746259826244
+   },
+   "best_year_share_of_carry": 0.7275677767783975,
+   "positive_years": 2,
+   "n_years": 4,
+   "skew": -1.8159227530991229,
+   "kurt": 9.764499515427612
+  },
+  "BTC+ETH_gate2": {
+   "label": "BTC+ETH_gate2",
+   "venue": "hl",
+   "days": 1276,
+   "years": 3.5,
+   "share_days_on": 0.8518808777429467,
+   "excess_ann": 0.02556244462511064,
+   "sharpe": 2.6107877372749098,
+   "own_maxdd": -0.012388636296583155,
+   "worst_day_net": -0.002763141259419878,
+   "hedge_te_ann": 0.0,
+   "funding_ann_gross": 0.14108192503800943,
+   "by_year_excess": {
+    "2023": 0.046283500946045865,
+    "2024": 0.09868963249061567,
+    "2025": -0.011233933692006,
+    "2026": -0.04437569469906327
+   },
+   "best_year_share_of_carry": 0.6975923779054742,
+   "positive_years": 2,
+   "n_years": 4,
+   "skew": -0.08873809731442116,
+   "kurt": 7.477652661672975
+  }
+ },
+ "dsr": {
+  "BTC_always": {
+   "dsr_n35_study_var": 0.9999091117876212,
+   "dsr_n475_ledger_var": 1.0
+  },
+  "ETH_always": {
+   "dsr_n35_study_var": 0.9997926745701738,
+   "dsr_n475_ledger_var": 1.0
+  },
+  "BTC+ETH_always": {
+   "dsr_n35_study_var": 0.9999989059488229,
+   "dsr_n475_ledger_var": 1.0
+  },
+  "BTC_gate2": {
+   "dsr_n35_study_var": 8.340732875386194e-05,
+   "dsr_n475_ledger_var": 0.7822479102102966
+  },
+  "ETH_gate2": {
+   "dsr_n35_study_var": 3.360549590307042e-13,
+   "dsr_n475_ledger_var": 0.009789064168579572
+  },
+  "BTC+ETH_gate2": {
+   "dsr_n35_study_var": 2.634456926079003e-07,
+   "dsr_n475_ledger_var": 0.513473456244154
+  }
+ }
+}

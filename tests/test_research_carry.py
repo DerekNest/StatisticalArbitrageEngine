@@ -98,3 +98,31 @@ def test_max_drawdown_and_deflated_sharpe_monotone() -> None:
     hi = deflated_sharpe(1.0, 120, 1000, 0.25, 0.0, 3.0, 12)
     assert 0 <= hi < lo <= 1
     assert math.isfinite(lo)
+
+
+def make_daily(n: int = 10, funding: float = 0.001, rf_ann: float = 0.0, signal: float = 0.5) -> pd.DataFrame:
+    idx = pd.date_range("2024-01-01", periods=n, freq="D")
+    return pd.DataFrame(
+        {"hedge": 0.0, "funding": funding, "abs_spot": 0.0, "signal": signal, "rf_ann": rf_ann,
+         "n_hours": 24},
+        index=idx,
+    )
+
+
+def test_funding_always_on_pays_open_and_close_costs_once() -> None:
+    import funding_carry as fc
+
+    out = fc.run_variant(make_daily(10), "deribit", always_on=True)
+    fee = fc.PERP_FEE["deribit"] + fc.SPOT_FEE
+    expected = (10 * 0.001 - 2 * fee) / fc.CAPITAL_BASE
+    assert out.excess.sum() == pytest.approx(expected)
+
+
+def test_funding_gate_stays_flat_below_threshold_and_nets_bills() -> None:
+    import funding_carry as fc
+
+    flat = fc.run_variant(make_daily(10, signal=0.01), "deribit", always_on=False)
+    assert not flat.on.any() and flat.excess.sum() == 0.0
+    on = fc.run_variant(make_daily(10, funding=0.0, rf_ann=0.365, signal=0.5), "deribit", always_on=True)
+    # zero funding and 36.5% bills: each day loses 0.1% of capital to the bill hurdle (plus trading costs)
+    assert on.excess.iloc[1] == pytest.approx(-0.001)

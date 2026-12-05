@@ -5,14 +5,37 @@ development data before the matching holdout was run). Code: `basis_carry.py`, `
 `results_*.json`. Each holdout was run once; the files were regenerated afterwards only to change the trial count used in the
 deflated Sharpe (returns identical, checked).
 
-**Bottom line.** Both carry premia exist in the data and both are too small, too fragile, or too hidden-cost-dependent to
-beat SPY. Nothing here advances to paper trading. The 12% goal is not reachable from carry at these sizes.
+**Bottom line.** Three carry premia were measured and none beats SPY. The CME basis (A) and the leveraged-ETF pair short (B)
+are small and fragile. Perpetual funding carry (C), the lead that had been blocked, is larger on Hyperliquid in 2023-25 but
+fell to about T-bills in 2026 and is not executable by a US person; on Deribit it fails outright. Nothing advances to paper
+trading. The 12% goal is not reachable from carry at these sizes.
 
-## What could not be tested
-Perpetual-futures funding and exchange basis (Binance, OKX, Bybit, Deribit, Hyperliquid) are blocked by the environment proxy,
-as are CoinGecko, DefiLlama, FRED and Stooq. This was the most promising lead and it is **untested**, not refuted.
-It needs those hosts allow-listed (suggested: `fapi.binance.com`, `www.okx.com`, `api.bybit.com`, `www.deribit.com`,
-`api.hyperliquid.xyz`). Funding on perps was historically larger than the CME basis found here.
+## C. Perpetual funding carry (added 2026-12-05 after the exchange hosts were allow-listed)
+Long spot, short the perpetual, collect funding, 1.25 capital base, no interest on exchange balances, costs 60 bp per round
+trip plus re-hedge fee. Excess over T-bills, per year, holdout 2023-01 to 2026-12-05 (dev 2019-2022 for reference).
+Bybit and Binance refuse US requests and OKX keeps only about 3 months of funding history, so only Deribit and Hyperliquid were used.
+
+| variant | Deribit dev 2019-22 | Deribit holdout | Hyperliquid 2023-26 (funding only) | HL by year 2023 / 24 / 25 / 26 YTD |
+|---|---|---|---|---|
+| BTC always-on | +3.7% | -0.8% | +5.6% | +3.8 / +13.1 / +3.4 / -0.5 |
+| ETH always-on | +1.0% | -2.4% | +5.3% | +6.9 / +11.1 / +1.0 / -0.7 |
+| BTC+ETH always-on | +2.4% | -1.6% | +5.4% | +5.3 / +12.1 / +2.2 / -0.6 |
+| BTC+ETH gated (7d funding - bills >= 2%) | +4.6% | -2.5% | +2.6% | +4.6 / +9.9 / -1.1 / -4.4 |
+
+- Deribit holdout fails the pre-registered rule on every variant (net excess between -0.8% and -3.3%, 0 or 1 of 4 positive
+  years). Gross funding on Deribit was only 6.2% (BTC) and 4.7% (ETH) a year against bills of 4-5%, so after the 1.25 capital
+  base and costs nothing is left. The 7-day funding gate lost money on both venues in the holdout; in development it had looked
+  best (Sharpe 2.7 to 3.3), which is exactly the kind of in-sample result the holdout is for.
+- Hyperliquid pays about 14% a year gross (it sits at its 0.01%-per-8h floor about half the time), so the same rule would pass
+  there (+5.4% excess, 3 of 4 years, tiny drawdown). Caveats that matter: the perpetual-minus-spot price component could not
+  be measured there and is set to zero; the deflated Sharpe (about 1.0) is meaningless for that reason; the premium was front-
+  loaded (12% in 2024) and in 2026 gross funding fell to 5.6-5.8% against 3.7% bills, which is -0.6% after the 1.25 base and costs.
+- Neither venue serves US persons, and venue failure (FTX in 2022) and smart-contract risk are not in the numbers. This
+  measured whether the premium exists, not a plan derek can execute.
+- Development on Deribit showed 2022 as the one losing year (-5.8% BTC): the hedge component (perp-index dislocation) cost
+  more than funding paid, and the worst single day was -5.2% in always-on BTC.
+
+Trial accounting for C: 12 (6 variants on Deribit, 6 on Hyperliquid); study total 35, project total 475.
 
 ## A. CME BTC/ETH futures basis carry (long spot, short front-month future, roll monthly)
 Excess return over T-bills, net of costs, on capital = spot 1.0 + 0.35 margin buffer. Contract expiry assumed last Friday of month.
@@ -33,7 +56,7 @@ Excess return over T-bills, net of costs, on capital = spot 1.0 + 0.35 margin bu
 - The premium is decaying: roughly 3.6% in 2024, 1.9% in 2025, 0.3% in the 2026 year to date. A pass on the 3-year average
   hides a trend toward zero. At a basis near T-bills there is nothing left to harvest.
 - Return on capital is about T-bills plus 2%, roughly 6%, with low volatility. That is not a way to beat SPY.
-- Deflated Sharpe on the per-cycle excess is high for always-on (0.78 to 0.99 against 463 trials) because the cycle series is
+- Deflated Sharpe on the per-cycle excess is high for always-on (0.78 to 0.99 against 475 trials) because the cycle series is
   very smooth, but the economic size is what matters here, not the statistical significance.
 - Data caveat: futures (Yahoo, settle) and spot (Alpaca hourly, 15:00 Central) are not perfectly synchronous. Daily noise of
   0.7% in the futures-minus-spot return adds variance but no mean. The mark-to-market-at-expiry check (robustness only) is
@@ -80,11 +103,12 @@ in the holdout. Survivorship: only funds that still trade are in the data. The m
 it adds no Sharpe to SPY, and the pairs that look best carry blow-up risk. Not advanced.
 
 ## Trial accounting
-A: 12 (6 circular + 6 amended). B: 3. B2: 8. Study total 23; project total 463 including the 440 trials in `ledger.jsonl`.
+A: 12 (6 circular + 6 amended). B: 3. B2: 8. C: 12. Study total 35; project total 475 including the 440 trials in `ledger.jsonl`.
 Ledger Sharpe variance used for the project-wide deflation. No variant was dropped from the tables.
 
 ## What this says about the goal
-Neither premium gets near SPY's ~14-17%/yr; both sit at T-bills plus 2 to 7%. Combined with earlier work (pairs scrapped, prediction
-markets empty, SPY + BTC/ETH trend as the only survivor, with a weak last twelve months), the straight answer is that no
-tested strategy has shown an edge that beats SPY out of sample on a risk-adjusted basis with high confidence. The one lead with
-a plausible larger premium, perp funding, is blocked by network policy and is the sensible next step if derek allows the hosts.
+No carry premium tested gets near SPY's ~14-17%/yr; they sit at T-bills plus 0 to 7% and the larger ones are decaying (CME basis
+3.6% to 0.3%, Hyperliquid funding 12% to about 0 excess, 2024 to 2026). Combined with earlier work (pairs scrapped, prediction
+markets empty, SPY + BTC/ETH trend as the only survivor, with a weak last twelve months), no tested strategy has shown an edge that
+beats SPY out of sample on a risk-adjusted basis with high confidence. The only reasonable follow-up on funding is a forward
+monitor: if gross funding on a venue derek can legally use rises well above bills again, the carry would be worth re-testing.
