@@ -36,3 +36,4 @@ research/intraday/data/
 research/paper/paper_log.jsonl
 research/paper/paper_state.json
 research/beat_spy/cache/
+research/carry/cache/

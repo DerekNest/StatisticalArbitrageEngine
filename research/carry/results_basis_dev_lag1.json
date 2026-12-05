@@ -1,0 +1,150 @@
+{
+ "split": "dev",
+ "window": [
+  "2021-01-01",
+  "2023-12-31"
+ ],
+ "entry_lag_days": 1,
+ "variants": {
+  "BTC_always": {
+   "label": "BTC_always",
+   "n_cycles": 36,
+   "n_traded": 36,
+   "years": 2.98,
+   "excess_ann": 0.010525391889356259,
+   "excess_ann_mtm": -0.02981703648295069,
+   "gross_basis_ann_mean": 0.04660899945503189,
+   "rf_mean": 0.022966389284313965,
+   "hit_rate_traded": 0.6666666666666666,
+   "sharpe_cycle": 0.7123596596357472,
+   "t_stat_mean": 1.2338431237515866,
+   "worst_cycle": -0.013016352430135257,
+   "by_year": {
+    "2021": 0.03653,
+    "2022": -0.02503,
+    "2023": 0.01986
+   }
+  },
+  "BTC_gate3": {
+   "label": "BTC_gate3",
+   "n_cycles": 36,
+   "n_traded": 14,
+   "years": 2.98,
+   "excess_ann": 0.01475414724326371,
+   "excess_ann_mtm": -0.03165181360146841,
+   "gross_basis_ann_mean": 0.04660899945503189,
+   "rf_mean": 0.022966389284313965,
+   "hit_rate_traded": 0.7857142857142857,
+   "sharpe_cycle": 1.5650299405040156,
+   "t_stat_mean": 2.7107113723194525,
+   "worst_cycle": -0.001956154507745584,
+   "by_year": {
+    "2021": 0.02701,
+    "2022": 0.00079,
+    "2023": 0.01615
+   }
+  },
+  "ETH_always": {
+   "label": "ETH_always",
+   "n_cycles": 35,
+   "n_traded": 35,
+   "years": 2.89,
+   "excess_ann": 0.01513208958685539,
+   "excess_ann_mtm": 0.0024987576916313775,
+   "gross_basis_ann_mean": 0.05640151125454444,
+   "rf_mean": 0.023591714691636817,
+   "hit_rate_traded": 0.6285714285714286,
+   "sharpe_cycle": 0.9344227492698538,
+   "t_stat_mean": 1.5958306510601339,
+   "worst_cycle": -0.012936734661811035,
+   "by_year": {
+    "2021": 0.05373,
+    "2022": -0.02441,
+    "2023": 0.01435
+   }
+  },
+  "ETH_gate3": {
+   "label": "ETH_gate3",
+   "n_cycles": 35,
+   "n_traded": 17,
+   "years": 2.89,
+   "excess_ann": 0.024836486626206026,
+   "excess_ann_mtm": 0.008476944492263846,
+   "gross_basis_ann_mean": 0.05640151125454444,
+   "rf_mean": 0.023591714691636817,
+   "hit_rate_traded": 0.8823529411764706,
+   "sharpe_cycle": 2.4101793265480866,
+   "t_stat_mean": 4.116164816045318,
+   "worst_cycle": -0.00031193171113584486,
+   "by_year": {
+    "2021": 0.05299,
+    "2022": 0.00278,
+    "2023": 0.0159
+   }
+  },
+  "BTC+ETH_always": {
+   "label": "BTC+ETH_always",
+   "n_cycles": 34,
+   "n_traded": 34,
+   "years": 2.83,
+   "excess_ann": 0.008430715765596978,
+   "excess_ann_mtm": -0.0009972058072575476,
+   "gross_basis_ann_mean": 0.04346706455622547,
+   "rf_mean": 0.02427970630034585,
+   "hit_rate_traded": 0.6176470588235294,
+   "sharpe_cycle": 0.598023620477843,
+   "t_stat_mean": 1.0066237513788574,
+   "worst_cycle": -0.012976543545973145,
+   "by_year": {
+    "2021": 0.03144,
+    "2022": -0.02472,
+    "2023": 0.0171
+   }
+  },
+  "BTC+ETH_gate3": {
+   "label": "BTC+ETH_gate3",
+   "n_cycles": 34,
+   "n_traded": 18,
+   "years": 2.83,
+   "excess_ann": 0.015615463975154573,
+   "excess_ann_mtm": 0.0010884392426064725,
+   "gross_basis_ann_mean": 0.04346706455622547,
+   "rf_mean": 0.02427970630034585,
+   "hit_rate_traded": 0.8888888888888888,
+   "sharpe_cycle": 2.105686982139833,
+   "t_stat_mean": 3.544399345794331,
+   "worst_cycle": -0.00018796494525938185,
+   "by_year": {
+    "2021": 0.02631,
+    "2022": 0.00179,
+    "2023": 0.01602
+   }
+  }
+ },
+ "dsr": {
+  "BTC_always": {
+   "dsr_n35_study_var": 0.11751203479874778,
+   "dsr_n475_ledger_var": 0.0018035381988640703
+  },
+  "BTC_gate3": {
+   "dsr_n35_study_var": 0.5934754305522943,
+   "dsr_n475_ledger_var": 0.002280583660680152
+  },
+  "ETH_always": {
+   "dsr_n35_study_var": 0.20741657368170224,
+   "dsr_n475_ledger_var": 0.006555506942907688
+  },
+  "ETH_gate3": {
+   "dsr_n35_study_var": 0.9911132529617784,
+   "dsr_n475_ledger_var": 0.32137273463010646
+  },
+  "BTC+ETH_always": {
+   "dsr_n35_study_var": 0.07341900838187658,
+   "dsr_n475_ledger_var": 0.0005138658535198649
+  },
+  "BTC+ETH_gate3": {
+   "dsr_n35_study_var": 0.8300104477387436,
+   "dsr_n475_ledger_var": 0.22921705332976422
+  }
+ }
+}
