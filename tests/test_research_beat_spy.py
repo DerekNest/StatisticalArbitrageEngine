@@ -15,7 +15,7 @@ sys.path.insert(0, str(RESEARCH / "paper"))
 
 from beat_spy.sleeve import Costs, backtest, trend_signal, weights  # noqa: E402
 from beat_spy.study import best_year_out, breakeven_drag, cagr  # noqa: E402
-from live_scorecard import compare  # noqa: E402
+from live_scorecard import compare, equity_by_trading_date  # noqa: E402
 
 
 def make_df(n: int = 400, seed: int = 3) -> pd.DataFrame:
@@ -112,3 +112,25 @@ def test_compare_basic_and_missing_start() -> None:
     assert res["excess"] == pytest.approx(0.0)
     with pytest.raises(ValueError):
         compare(eq, spy, "2026-11-30")
+
+
+def test_history_timestamps_map_to_session_date_not_utc_date() -> None:
+    # Real Alpaca daily points: stamped 01:00 UTC the day AFTER the session they close (20:00 New York).
+    ts = [1796173200, 1796432400]  # 2026-12-02T01:00Z and 2026-12-05T01:00Z
+    out = equity_by_trading_date(ts, [102240.78, 100683.96])
+    assert out == {"2026-12-01": 102240.78, "2026-12-04": 100683.96}
+    # Zero/None equity (no session) is dropped.
+    assert equity_by_trading_date(ts, [0, None]) == {}
+
+
+def test_scorecard_baseline_is_the_dec1_close_regression() -> None:
+    # Dec 2026 bug: UTC-date keys made the baseline the Nov 30 close and ended the account a session early,
+    # reporting +0.61% vs SPY -1.48% when the true account/SPY returns were about -2.5% / -2.4%.
+    ts = [1796086800, 1796173200, 1796259600, 1796346000, 1796432400]  # 01:00Z stamps, 12-01 .. 12-05
+    eq = equity_by_trading_date(ts, [101603.70, 102240.78, 102181.61, 102219.05, 100683.96])
+    eq["2026-12-07"] = 99682.69  # live equity appended for today
+    spy = {"2026-12-01": 739.05, "2026-12-02": 738.86, "2026-12-03": 739.18, "2026-12-04": 728.08}
+    spy["2026-12-07"] = 721.14
+    res = compare(eq, spy, "2026-12-01")
+    assert res["account"] == pytest.approx(99682.69 / 102240.78 - 1)
+    assert res["spy"] == pytest.approx(721.14 / 739.05 - 1)
