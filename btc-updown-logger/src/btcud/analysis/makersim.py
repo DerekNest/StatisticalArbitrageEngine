@@ -268,7 +268,7 @@ def corrected_table(rows: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     for vid, m, p_adj in zip(ids, mets, adj, strict=True):
         dsr = deflated_sharpe(
             m.get("sr", 0.0),
-            m.get("n_windows", 0),
+            m.get("n_obs", m.get("n_windows", 0)),
             m.get("skew", 0.0),
             m.get("kurt", 3.0),
             sr_var,
