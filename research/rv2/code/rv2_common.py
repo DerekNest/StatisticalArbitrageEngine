@@ -47,8 +47,10 @@ def yahoo(symbol: str, start: str = "1995-01-01") -> pd.DataFrame:
     path = CACHE / f"y_{symbol.replace('^', '_')}.parquet"
     if not path.exists():
         p1, p2 = int(pd.Timestamp(start).timestamp()), int(time.time())
-        url = (f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?period1={p1}&period2={p2}"
-               "&interval=1d&events=div%2Csplit&includeAdjustedClose=true")
+        url = (
+            f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?period1={p1}&period2={p2}"
+            "&interval=1d&events=div%2Csplit&includeAdjustedClose=true"
+        )
         js: dict[str, Any] = {}
         for attempt in range(5):
             try:
@@ -60,8 +62,12 @@ def yahoo(symbol: str, start: str = "1995-01-01") -> pd.DataFrame:
         res = js["chart"]["result"][0]
         q = res["indicators"]["quote"][0]
         adj = res["indicators"].get("adjclose", [{}])[0].get("adjclose") or q["close"]
-        idx = (pd.to_datetime(res["timestamp"], unit="s", utc=True)
-               .tz_convert("America/New_York").tz_localize(None).normalize())
+        idx = (
+            pd.to_datetime(res["timestamp"], unit="s", utc=True)
+            .tz_convert("America/New_York")
+            .tz_localize(None)
+            .normalize()
+        )
         df = pd.DataFrame({"close": q["close"], "adjclose": adj}, index=idx)
         df = df[~df.index.duplicated(keep="last")].dropna()
         df.to_parquet(path)
@@ -78,8 +84,10 @@ def tbill_daily() -> pd.Series:
 
 
 def _alpaca_headers() -> dict[str, str]:
-    return {"APCA-API-KEY-ID": os.environ["ALPACA_API_KEY"],
-            "APCA-API-SECRET-KEY": os.environ["ALPACA_API_SECRET"]}
+    return {
+        "APCA-API-KEY-ID": os.environ["ALPACA_API_KEY"],
+        "APCA-API-SECRET-KEY": os.environ["ALPACA_API_SECRET"],
+    }
 
 
 def _alpaca_get(url: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -94,13 +102,21 @@ def _alpaca_get(url: str, params: dict[str, Any]) -> dict[str, Any]:
     raise RuntimeError(f"Alpaca request failed: {params}")
 
 
-def alpaca_bars(symbols: list[str], start: str, end: str, adjustment: str,
-                asof: str | None = None) -> pd.DataFrame:
+def alpaca_bars(
+    symbols: list[str], start: str, end: str, adjustment: str, asof: str | None = None
+) -> pd.DataFrame:
     """Daily SIP bars for many symbols; `asof` maps a renamed/delisted symbol as of that date."""
     rows: list[dict[str, Any]] = []
     for i in range(0, len(symbols), 100):
-        params: dict[str, Any] = {"symbols": ",".join(symbols[i:i + 100]), "timeframe": "1Day", "start": start,
-                                  "end": end, "adjustment": adjustment, "feed": "sip", "limit": 10000}
+        params: dict[str, Any] = {
+            "symbols": ",".join(symbols[i : i + 100]),
+            "timeframe": "1Day",
+            "start": start,
+            "end": end,
+            "adjustment": adjustment,
+            "feed": "sip",
+            "limit": 10000,
+        }
         if asof:
             params["asof"] = asof
         token = None
@@ -110,7 +126,9 @@ def alpaca_bars(symbols: list[str], start: str, end: str, adjustment: str,
             js = _alpaca_get(ALPACA_DATA, params)
             for sym, bars in (js.get("bars") or {}).items():
                 for b in bars:
-                    rows.append({"sym": sym, "t": b["t"][:10], "c": b["c"], "v": b["v"], "vw": b.get("vw", b["c"])})
+                    rows.append(
+                        {"sym": sym, "t": b["t"][:10], "c": b["c"], "v": b["v"], "vw": b.get("vw", b["c"])}
+                    )
             token = js.get("next_page_token")
             if not token:
                 break
@@ -121,8 +139,14 @@ def alpaca_bars(symbols: list[str], start: str, end: str, adjustment: str,
     return df
 
 
-def cached_alpaca(name: str, symbols: list[str], start: str, end: str, adjustment: str,
-                  asof_by_sym: dict[str, str] | None = None) -> pd.DataFrame:
+def cached_alpaca(
+    name: str,
+    symbols: list[str],
+    start: str,
+    end: str,
+    adjustment: str,
+    asof_by_sym: dict[str, str] | None = None,
+) -> pd.DataFrame:
     """Cache whole downloads under CACHE; apply the holdout cut on read. Returns long frame sym,t,c,v,vw."""
     CACHE.mkdir(parents=True, exist_ok=True)
     path = CACHE / f"a_{name}_{adjustment}.parquet"
@@ -166,7 +190,7 @@ def dsr(ex: pd.Series, n_trials: int = N_PROJECT_TRIALS) -> float:
 
 
 def book_stats(r: pd.Series, spy: pd.Series, cash: pd.Series, n_family: int) -> dict[str, Any]:
-    """Book vs SPY: CAGR, Sharpe, drawdown, CAPM alpha and its t, deflated Sharpe, and the pre-registered gates."""
+    """Book vs SPY: CAGR, Sharpe, drawdown, CAPM alpha and t, deflated Sharpe, pre-registered gates."""
     r = r.dropna()
     spy, c = spy.reindex(r.index).fillna(0.0), cash.reindex(r.index).fillna(0.0)
     yrs = len(r) / 252
@@ -175,14 +199,19 @@ def book_stats(r: pd.Series, spy: pd.Series, cash: pd.Series, n_family: int) -> 
     beta = float(np.cov(ex, sx)[0, 1] / sx.var())
     resid = ex - beta * sx
     out: dict[str, Any] = {
-        "start": str(r.index[0].date()), "end": str(r.index[-1].date()),
-        "cagr": float(eq.iloc[-1] ** (1 / yrs) - 1), "sharpe": sharpe(ex),
+        "start": str(r.index[0].date()),
+        "end": str(r.index[-1].date()),
+        "cagr": float(eq.iloc[-1] ** (1 / yrs) - 1),
+        "sharpe": sharpe(ex),
         "maxdd": float((eq / eq.cummax() - 1).min()),
-        "spy_cagr": float(seq.iloc[-1] ** (1 / yrs) - 1), "spy_sharpe": sharpe(sx),
+        "spy_cagr": float(seq.iloc[-1] ** (1 / yrs) - 1),
+        "spy_sharpe": sharpe(sx),
         "spy_maxdd": float((seq / seq.cummax() - 1).min()),
-        "beta": beta, "alpha_ann": float(resid.mean() * 252),
+        "beta": beta,
+        "alpha_ann": float(resid.mean() * 252),
         "alpha_t": float(resid.mean() / resid.std() * math.sqrt(len(resid))),
-        "dsr_project": dsr(ex), "dsr_family": dsr(ex, n_family),
+        "dsr_project": dsr(ex),
+        "dsr_family": dsr(ex, n_family),
     }
     out["gates"] = {
         "sharpe_plus_0.15": out["sharpe"] >= out["spy_sharpe"] + 0.15,
@@ -194,16 +223,27 @@ def book_stats(r: pd.Series, spy: pd.Series, cash: pd.Series, n_family: int) -> 
 
 
 def sleeve_stats(s: pd.Series, spy_ex: pd.Series) -> dict[str, Any]:
-    """Stand-alone stats of an excess-return sleeve: Sharpe, annual mean, vol, SPY correlation, positive years."""
+    """Stand-alone stats of an excess-return sleeve: Sharpe, mean, vol, SPY correlation, positive years."""
     s = s.dropna()
     yearly = s.groupby(s.index.year).sum()
-    return {"sharpe": sharpe(s), "ann_ret": float(s.mean() * 252), "ann_vol": float(s.std() * math.sqrt(252)),
-            "corr_spy": float(s.corr(spy_ex.reindex(s.index))), "years_pos": f"{int((yearly > 0).sum())}/{len(yearly)}",
-            "by_year": {int(k): round(float(v), 4) for k, v in yearly.items()}}
+    return {
+        "sharpe": sharpe(s),
+        "ann_ret": float(s.mean() * 252),
+        "ann_vol": float(s.std() * math.sqrt(252)),
+        "corr_spy": float(s.corr(spy_ex.reindex(s.index))),
+        "years_pos": f"{int((yearly > 0).sum())}/{len(yearly)}",
+        "by_year": {int(k): round(float(v), 4) for k, v in yearly.items()},
+    }
 
 
 def log_trial(rec: dict[str, Any]) -> None:
     """Append one trial to the round ledger (every variant run is logged, pass or fail)."""
     rec = {"ts": pd.Timestamp.now(tz="UTC").isoformat(), "holdout": holdout_allowed(), **rec}
-    with open(ROOT / "trials.jsonl", "a") as f:
+    path = ROOT / "trials.jsonl"
+    if path.exists():
+        # a re-run of the same trial is a reproduction, not a new trial: keep the first record only
+        prior = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+        if any((p["family"], p["trial"], p["holdout"]) == (rec["family"], rec["trial"], rec["holdout"]) for p in prior):
+            return
+    with open(path, "a") as f:
         f.write(json.dumps(rec, default=float) + "\n")

@@ -1,0 +1,9 @@
+{
+ "trial": "P3",
+ "samples_with_quotes": 147,
+ "of": 150,
+ "median_half_spread_bp": 10.8873162765376,
+ "mean_half_spread_bp": 21.074521571094277,
+ "p75_bp": 21.32336145652827,
+ "p90_bp": 35.722941919794984
+}

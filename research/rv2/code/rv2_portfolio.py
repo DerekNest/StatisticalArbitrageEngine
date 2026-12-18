@@ -1,8 +1,7 @@
 """Weekly long-only top-N portfolio simulator shared by F2 (preferreds) and F3 (BDCs).
 
-Timing: the score for rebalance day t uses data through the close of t-1; the book trades at the close of t and
-holds with drifting weights until the next rebalance close. A security that stops trading is sold at its last
-close (proceeds sit in the book at zero excess return until the next rebalance).
+Timing: the score for rebalance day t uses data through the close of t-1; the book trades at the close of t
+and holds with drifting weights until the next rebalance close.
 Complexity: O(D * N) time and memory for D days and N securities.
 """
 
@@ -21,13 +20,14 @@ def week_starts(days: pd.DatetimeIndex) -> pd.DatetimeIndex:
     return pd.DatetimeIndex(s.groupby(key.values).min().sort_values().values)
 
 
-def simulate_topn(ret: pd.DataFrame, score_fn: Callable[[pd.Timestamp], pd.Series], n: int,
-                  cost_per_side: float) -> tuple[pd.Series, pd.Series, pd.DataFrame]:
+def simulate_topn(
+    ret: pd.DataFrame, score_fn: Callable[[pd.Timestamp], pd.Series], n: int, cost_per_side: float
+) -> tuple[pd.Series, pd.Series, pd.DataFrame]:
     """Return (daily net book return, daily turnover charge, holdings log).
 
-    `ret` holds daily simple returns from forward-filled closes, so a day without a trade earns 0 and a delisted
-    security earns 0 after its last close (sold there, in effect). `score_fn(prev_day)` returns scores for eligible
-    securities using data through prev_day; the n LOWEST scores are bought.
+    `ret` holds daily simple returns from forward-filled closes, so a day without a trade earns 0 and a
+    delisted security earns 0 after its last close (sold there, in effect). `score_fn(prev_day)` scores the
+    eligible securities using data through prev_day; the n LOWEST scores are bought.
     """
     days = ret.index
     rebal = set(week_starts(days)[1:])
@@ -59,7 +59,7 @@ def simulate_topn(ret: pd.DataFrame, score_fn: Callable[[pd.Timestamp], pd.Serie
 
 
 def ew_index(ret: pd.DataFrame, eligible_fn: Callable[[pd.Timestamp], pd.Index]) -> pd.Series:
-    """Equal-weight index of eligible securities, membership refreshed weekly, daily rebalanced (benchmark only)."""
+    """Equal-weight index of eligible securities: weekly membership, daily rebalanced (benchmark only)."""
     days = ret.index
     rebal = week_starts(days)
     members: pd.Index = pd.Index([])

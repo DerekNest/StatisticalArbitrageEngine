@@ -1,4 +1,4 @@
-"""F2 preferred-stock relative value: buy the cheap same-issuer sibling (P1), 21-day losers (P2), or both (P3).
+"""F2 preferred-stock relative value: cheap same-issuer sibling (P1), 21-day losers (P2), or both (P3).
 
 Universe is survivorship-widened (amendment 1): every ROOT.PR[A-Z] symbol with Alpaca bars, for every ROOT in
 Alpaca's active or inactive preferred lists. Complexity: O(D * N) per trial for D days, N securities, plus
@@ -14,10 +14,18 @@ import sys
 
 import numpy as np
 import pandas as pd
-
-from common import (ROOT, book_stats, cached_alpaca, holdout_allowed, log_trial, sharpe, sleeve_stats,
-                    tbill_daily, yahoo)
-from portfolio import ew_index, simulate_topn
+from rv2_common import (
+    ROOT,
+    book_stats,
+    cached_alpaca,
+    holdout_allowed,
+    log_trial,
+    sharpe,
+    sleeve_stats,
+    tbill_daily,
+    yahoo,
+)
+from rv2_portfolio import ew_index, simulate_topn
 
 START, END = "2015-06-01", "2026-12-10"
 N_PICKS = 15
@@ -68,7 +76,7 @@ def main() -> None:
     def p1(d: pd.Timestamp) -> pd.Series:
         el = eligible(d)
         i = pos[d]
-        win = logp.iloc[i - 62:i + 1][el]
+        win = logp.iloc[i - 62 : i + 1][el]
         grp = issuer[el]
         multi = grp[grp.map(grp.value_counts()) >= 2]
         if multi.empty:
@@ -100,7 +108,9 @@ def main() -> None:
         for cost in (0.0015, 0.0025):
             r, c, log = simulate_topn(ret, fn, N_PICKS, cost)
             r = r.iloc[1:]
-            sleeve = (0.5 * (r - cash) - 0.5 * (pff - cash) - 0.5 * LEVER_SPREAD / 252 - 0.5 * BORROW / 252).loc[r.index]
+            sleeve = (
+                0.5 * (r - cash) - 0.5 * (pff - cash) - 0.5 * LEVER_SPREAD / 252 - 0.5 * BORROW / 252
+            ).loc[r.index]
             book = spy.loc[r.index] + sleeve
             bs = book_stats(book, spy.loc[r.index], cash.loc[r.index], n_family=3)
             ss = sleeve_stats(sleeve, (spy - cash).loc[r.index])
@@ -108,25 +118,51 @@ def main() -> None:
             ex_ew = (ew - cash).loc[r.index]
             beta = float(np.cov(lo, ex_ew)[0, 1] / ex_ew.var())
             res = lo - beta * ex_ew
-            extra = {"longonly_sharpe": sharpe(lo), "ew_universe_sharpe": sharpe(ex_ew),
-                     "pff_sharpe": sharpe((pff - cash).loc[r.index]),
-                     "alpha_vs_ew_ann": float(res.mean() * 252),
-                     "alpha_vs_ew_t": float(res.mean() / res.std() * np.sqrt(len(res))),
-                     "beta_vs_ew": beta, "turnover_per_year": float(log.turnover.sum() / (len(r) / 252)),
-                     "median_eligible": float(log.n_eligible.median()),
-                     "gross_alpha_vs_ew_ann": float((res + c.loc[r.index]).mean() * 252)}
+            extra = {
+                "longonly_sharpe": sharpe(lo),
+                "ew_universe_sharpe": sharpe(ex_ew),
+                "pff_sharpe": sharpe((pff - cash).loc[r.index]),
+                "alpha_vs_ew_ann": float(res.mean() * 252),
+                "alpha_vs_ew_t": float(res.mean() / res.std() * np.sqrt(len(res))),
+                "beta_vs_ew": beta,
+                "turnover_per_year": float(log.turnover.sum() / (len(r) / 252)),
+                "median_eligible": float(log.n_eligible.median()),
+                "gross_alpha_vs_ew_ann": float((res + c.loc[r.index]).mean() * 252),
+            }
             out[f"cost_{int(cost * 1e4)}bp"] = {"book": bs, "sleeve": ss, "longonly": extra}
             log.to_csv(ROOT / f"picks_{tid}_{tag}_{int(cost * 1e4)}bp.csv", index=False)
-            print(tid, int(cost * 1e4), json.dumps({"book": round(bs["sharpe"], 3), "spy": round(bs["spy_sharpe"], 3),
-                                                    "alpha_t": round(bs["alpha_t"], 2),
-                                                    "sleeve_sh": round(ss["sharpe"], 3), "yrs": ss["years_pos"],
-                                                    **{k: round(v, 3) for k, v in extra.items()},
-                                                    "finalist": bs["finalist"]}))
+            print(
+                tid,
+                int(cost * 1e4),
+                json.dumps(
+                    {
+                        "book": round(bs["sharpe"], 3),
+                        "spy": round(bs["spy_sharpe"], 3),
+                        "alpha_t": round(bs["alpha_t"], 2),
+                        "sleeve_sh": round(ss["sharpe"], 3),
+                        "yrs": ss["years_pos"],
+                        **{k: round(v, 3) for k, v in extra.items()},
+                        "finalist": bs["finalist"],
+                    }
+                ),
+            )
         results[tid] = out
-        log_trial({"family": "F2", "trial": tid, "headline": out["cost_15bp"]["book"],
-                   "longonly": out["cost_15bp"]["longonly"], "sens_25bp_sharpe": out["cost_25bp"]["book"]["sharpe"]})
+        log_trial(
+            {
+                "family": "F2",
+                "trial": tid,
+                "headline": out["cost_15bp"]["book"],
+                "longonly": out["cost_15bp"]["longonly"],
+                "sens_25bp_sharpe": out["cost_25bp"]["book"]["sharpe"],
+            }
+        )
     (ROOT / f"results_f2_{tag}.json").write_text(json.dumps(results, indent=1, default=float))
-    print("securities", px.shape[1], "with bars; eligible median", float(np.median([len(eligible(d)) for d in days[200::20]])))
+    print(
+        "securities",
+        px.shape[1],
+        "with bars; eligible median",
+        float(np.median([len(eligible(d)) for d in days[200::20]])),
+    )
 
 
 if __name__ == "__main__" and "--holdout" not in sys.argv:
