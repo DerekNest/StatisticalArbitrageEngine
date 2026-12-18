@@ -90,3 +90,10 @@ Holdout (finalists only, run once): pass if the book Sharpe beats SPY's over 202
 net return is positive. A pass means "shadow-log it forward", not "trade it".
 
 Every trial is appended to `research/rv2/trials.jsonl`.
+
+## Amendment 1 (2026-12-18, before any F2-F4 return was computed; F1 had been run)
+- F2 survivorship: Alpaca's bars endpoint serves delisted symbols that are missing from its asset lists (checked:
+  FRC.PRH, FRC.PRK, SIVBP return bars to their last day). So the F2 universe is widened to every `ROOT.PR[A-Z]`
+  symbol that returns bars, for every ROOT seen in the active or inactive `.PR` lists, plus SIVBP / SBNYP / PACWP.
+- A symbol whose bars have a gap of more than 20 calendar days is split into separate securities at the gap
+  (letter series are sometimes reused after a call).
