@@ -97,3 +97,10 @@ Every trial is appended to `research/rv2/trials.jsonl`.
   symbol that returns bars, for every ROOT seen in the active or inactive `.PR` lists, plus SIVBP / SBNYP / PACWP.
 - A symbol whose bars have a gap of more than 20 calendar days is split into separate securities at the gap
   (letter series are sometimes reused after a call).
+
+## Amendment 2 (2026-12-18): F3 dropped as untestable
+The first F3 run had a median of 0 eligible BDCs. Cause: BDCs were not required to file XBRL financials until 2022,
+so SEC's XBRL API holds only annual NAVs for 2016-2020, first filed in 2022-2023 as comparatives (e.g. ARCC's
+2016-2019 NAVs are all `filed` 2023-02-07). Point-in-time quarterly NAVs for the dev window would need parsing each
+10-Q's HTML, which this round does not do. F3's three logged runs are marked invalid in trials.jsonl (they test
+nothing) and F3 gets no holdout. Trial count for this round: 10 valid (F1 4, F2 3, F4 3).
