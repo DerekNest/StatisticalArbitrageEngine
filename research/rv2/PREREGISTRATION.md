@@ -104,3 +104,9 @@ so SEC's XBRL API holds only annual NAVs for 2016-2020, first filed in 2022-2023
 2016-2019 NAVs are all `filed` 2023-02-07). Point-in-time quarterly NAVs for the dev window would need parsing each
 10-Q's HTML, which this round does not do. F3's three logged runs are marked invalid in trials.jsonl (they test
 nothing) and F3 gets no holdout. Trial count for this round: 10 valid (F1 4, F2 3, F4 3).
+
+## Amendment 3 (2026-12-22, after the F4 results were seen): F4 bug fixes
+Found in review before the branch was pushed. No parameter changed; the original F4 records stay in trials.jsonl marked
+`superseded`, and the re-runs are reproductions of E1-E3, not new trials.
+- Look-ahead: S&P 500 membership was read 2-10 sessions after the position day. It is now read at the entry close.
+- Timestamps: SEC `acceptanceDateTime` is true UTC, not Eastern wall time. It is now converted before the 16:00 cutoff.

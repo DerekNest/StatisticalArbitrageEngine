@@ -2,11 +2,11 @@
 
 **Verdict: no edge. 0 of 10 valid trials reached finalist status, so the 2024+ holdout was not run and stays
 unspent for these families.** Pre-registration: `PREREGISTRATION.md` (committed before any return was computed,
-plus two amendments). Ledger: `trials.jsonl`. Code: `code/`. Tests: `tests/test_research_rv2.py`.
+plus three amendments). Ledger: `trials.jsonl`. Code: `code/`. Tests: `tests/test_research_rv2.py`.
 
 Gates (dev window, all required): book Sharpe >= SPY + 0.15, CAPM alpha t >= 2, max drawdown within 10 points of
-SPY. Deflated Sharpe is reported at the family trial count (`DSR fam`); at the project count (N = 705) every trial
-below is ~0.
+SPY. Deflated Sharpe is reported at the family trial count (`DSR fam`); at the project count (N = 705) no trial
+is above 0.08.
 
 ## F1 Treasury auction cycle (2004-2023, IEF/TLT vs T-bills, 2 bp/side; book = 100% SPY + 1x sleeve)
 
@@ -18,7 +18,8 @@ below is ~0.
 | T4 all coupon auctions, duration-weighted, IEF | 0.52 | 0.48 | 0.12 / 0.50 | +0.4% | 11/20 | 0.67 |
 
 The effect the paper describes is there in direction: TLT's average excess return is -5.5 bp/day on the five days
-before a 30-year auction versus +2.7 bp on ordinary days. But the post-auction recovery is not stronger than an
+before a 30-year auction versus +2.7 bp on ordinary days (t = -2.3 for the difference; IEF around 10-year auctions:
+-2.8 vs +2.1 bp, t = -3.1). But the post-auction recovery is not stronger than an
 ordinary day (+4.1 bp), and being short bonds 5 days a month during a 20-year bond bull market costs the drift. Best
 case T3 is a 0.36-Sharpe sleeve; it adds a little to SPY (0.61 vs 0.51) but alpha t 1.6 is not significant.
 
@@ -49,13 +50,17 @@ drawn. Testing it properly needs NAVs parsed from each 10-Q's HTML.
 ## F4 Earnings-announcement premium (Oct 2016-2023, PIT S&P 500; book = SPY + 50% basket - 50% SPY)
 
 Predicted dates (last year's 8-K 2.02 session + 364 days) are good: the actual report landed inside the E1 window
-70% of the time, and on the exact predicted day 47% of the time.
+67% of the time, and on the exact predicted day 45% of the time.
+
+These are the corrected numbers. The first run read index membership 2-10 days ahead of the position and treated
+SEC's UTC filing stamps as Eastern time (amendment 3). Fixing both moved every trial slightly lower (E1 book 0.43 to
+0.42) and changed no verdict.
 
 | Trial | Book Sharpe (SPY 0.68) | Alpha t | Sleeve gross return/yr | Years + |
 |---|---|---|---|---|
-| E1 window -5..+1 | 0.43 | -1.96 | -0.9% | 2/8 |
-| E2 window -10..+1 | 0.51 | -1.73 | -0.5% | 1/8 |
-| E3 window -2..+2 | 0.43 | -1.49 | -0.3% | 3/8 |
+| E1 window -5..+1 | 0.42 | -2.05 | -1.0% | 2/8 |
+| E2 window -10..+1 | 0.50 | -1.84 | -0.7% | 1/8 |
+| E3 window -2..+2 | 0.42 | -1.56 | -0.5% | 3/8 |
 
 No premium in large caps in this period, even before costs. This fits round 2's PEAD result: announcement-related
 anomalies look gone in S&P 500 names since 2016.

@@ -32,7 +32,8 @@ WINDOWS = {"E1": (-5, 1), "E2": (-10, 1), "E3": (-2, 2)}
 
 def event_sessions(ev: pd.DataFrame, days: pd.DatetimeIndex) -> pd.DataFrame:
     """Session whose close first reflects each 8-K: same day if accepted before 16:00 ET, else the next."""
-    acc = pd.to_datetime(ev["accept"]).dt.tz_localize(None)  # EDGAR stamps are ET wall time labelled Z
+    # the submissions API stamps are true UTC: the after-close peak moves from 21h in winter to 20h in summer
+    acc = pd.to_datetime(ev["accept"], utc=True).dt.tz_convert("America/New_York").dt.tz_localize(None)
     day = acc.dt.normalize()
     after = acc.dt.hour >= 16
     pos = days.searchsorted(day.values)  # first session on or after the calendar day
@@ -56,9 +57,8 @@ def main() -> None:
     for _, m in mem.iterrows():
         if m.ticker in member.columns:
             end = m.end_date if pd.notna(m.end_date) else days[-1] + pd.Timedelta(days=1)
-            member.loc[(days > m.start_date) & (days < end), m.ticker] = (
-                True  # member at prior close (causal)
-            )
+            member.loc[(days > m.start_date) & (days < end), m.ticker] = True
+    is_member = member.to_numpy()
     ev = pd.read_parquet(EVENTS)
     ev = ev[ev.sym.isin(px.columns)]
     s = event_sessions(ev, days)
@@ -77,9 +77,9 @@ def main() -> None:
         col = {c: i for i, c in enumerate(px.columns)}
         for sym, p in zip(s.sym, s.ppos, strict=True):
             a, b = max(p + lo, 0), min(p + hi, len(days) - 1)
-            hold[a : b + 1, col[sym]] = True
+            if a > 0 and is_member[a - 1, col[sym]]:  # must be in the index at the entry close, P+lo-1
+                hold[a : b + 1, col[sym]] = True
         held = pd.DataFrame(hold, index=days, columns=px.columns)
-        held &= member.shift(lo).fillna(False).astype(bool)  # membership checked at entry
         held &= ret.notna()
         n = held.sum(axis=1)
         w = held.div(n.replace(0, np.nan), axis=0).fillna(0.0)

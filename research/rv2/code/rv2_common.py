@@ -243,7 +243,8 @@ def log_trial(rec: dict[str, Any]) -> None:
     if path.exists():
         # a re-run of the same trial is a reproduction, not a new trial: keep the first record only
         prior = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
-        if any((p["family"], p["trial"], p["holdout"]) == (rec["family"], rec["trial"], rec["holdout"]) for p in prior):
+        key = (rec["family"], rec["trial"], rec["holdout"])
+        if any((p["family"], p["trial"], p["holdout"]) == key and "superseded" not in p for p in prior):
             return
     with open(path, "a") as f:
         f.write(json.dumps(rec, default=float) + "\n")

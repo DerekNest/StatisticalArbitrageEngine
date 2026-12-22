@@ -68,7 +68,7 @@ def test_event_session_uses_close_cutoff() -> None:
     ev = pd.DataFrame(
         {
             "sym": ["X", "X", "X"],
-            "accept": ["2023-01-04T15:59:00.000Z", "2023-01-04T16:01:00.000Z", "2023-01-07T10:00:00.000Z"],
+            "accept": ["2023-01-04T20:59:00.000Z", "2023-01-04T21:01:00.000Z", "2023-01-07T10:00:00.000Z"],
         }
     )
     s = f4.event_sessions(ev, DAYS)
@@ -98,3 +98,10 @@ def test_dsr_falls_with_more_trials() -> None:
     rng = np.random.default_rng(0)
     ex = pd.Series(rng.normal(0.0004, 0.01, 2000))
     assert rc.dsr(ex, 1) > rc.dsr(ex, 10) > rc.dsr(ex, 700)
+
+
+def test_event_session_follows_daylight_saving() -> None:
+    days = pd.bdate_range("2023-07-03", periods=5)
+    ev = pd.DataFrame({"sym": ["X", "X"], "accept": ["2023-07-05T19:59:00.000Z", "2023-07-05T20:01:00.000Z"]})
+    s = f4.event_sessions(ev, days)
+    assert list(s.d0) == [pd.Timestamp("2023-07-05"), pd.Timestamp("2023-07-06")]
